@@ -163,7 +163,6 @@ export const api = {
     }
   },
   getMe: () => request('/auth/me'),
-  getHealth: () => request('/health'),
   getCategories: () => request('/categories'),
   getDepartments: () => request('/departments'),
   getOverview: () => request('/analytics/overview'),
@@ -192,19 +191,13 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  testAiGuardrail: (id) =>
-    request(`/grievances/${encodeURIComponent(id)}/test-ai-guardrail`, {
-      method: 'POST',
-    }),
   createWorkOrder: (payload) =>
     request('/work-orders', { method: 'POST', body: JSON.stringify(payload) }),
-  getWorkOrders: () => request('/work-orders'),
   getSlaAlerts: (limit = 50) => request(`/sla/alerts?limit=${limit}`),
   getAuditLogs: (limit = 100) => request(`/audit-logs?limit=${limit}`),
   getNotifications: (limit = 60) => request(`/notifications?limit=${limit}`),
   getTraces: (limit = 25) => request(`/traces?limit=${limit}`),
   getLangfuseStatus: (check = false) => request(`/observability/langfuse?check=${check ? 'true' : 'false'}`),
-  getDbSchemaStats: () => request('/db/schema-stats'),
   getRagStats: () => request('/rag/stats'),
   ragSearch: (payload) =>
     request('/rag/search', { method: 'POST', body: JSON.stringify(payload) }),
@@ -227,8 +220,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ rating, comment, tracking_token: trackingToken }),
     }),
-  getGrievanceNotifications: (id) =>
-    request(`/grievances/${encodeURIComponent(id)}/notifications`),
   getCitizenNotifications: (limit = 60) =>
     request(`/citizen-notifications?limit=${limit}`),
   updateWorkOrderStatus: (workOrderId, status) =>

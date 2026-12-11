@@ -45,8 +45,6 @@ export const EN_STRINGS = {
   settingsSubtitle: 'Customize website language, display theme, and account preferences.',
   languageTitle: 'Website Language',
   languageDesc: 'Translate the entire portal instantly into English, Marathi, or Hindi.',
-  appearanceTitle: 'Appearance',
-  appearanceDesc: 'Switch between Light and Dark mode.',
   accountTitle: 'Account',
   signInHeading: 'Portal Sign In',
   signUpHeading: 'Create Citizen Account',

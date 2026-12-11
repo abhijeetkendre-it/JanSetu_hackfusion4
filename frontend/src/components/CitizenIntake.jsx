@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   CheckCircle2,
@@ -29,6 +29,7 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
 
   const [listening, setListening] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState('');
+  const [voiceIsError, setVoiceIsError] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -36,6 +37,10 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
   const [analysis, setAnalysis] = useState(null);
   const [submissionResult, setSubmissionResult] = useState(null);
   const recognitionRef = useRef(null);
+  const baseTextRef = useRef('');
+  const gotTranscriptRef = useRef(false);
+  const voiceErrorRef = useRef('');
+  const manualStopRef = useRef(false);
 
   useEffect(() => {
     if (authUser?.is_citizen) {
@@ -70,59 +75,144 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
 
   const availableLocalities = taluka ? talukas[taluka] || [] : [];
 
+  const formatVoiceError = (errCode, lang) => {
+    switch (errCode) {
+      case 'not-allowed':
+      case 'service-not-allowed':
+        return 'Microphone permission denied. Allow microphone access in your browser site settings and Windows Privacy Settings.';
+      case 'audio-capture':
+        return 'No working microphone found. Check your Windows default input device and mute switch.';
+      case 'network':
+        return 'Browser speech service unreachable (network error). Chrome/Edge requires internet access and does not work if blocked by Brave Shields, VPN, or firewall.';
+      case 'no-speech':
+        return 'No speech detected. Check that your microphone is unmuted and selected as the default input, then try again.';
+      case 'language-not-supported':
+        return `Voice language (${lang}) is not supported by this browser. Try Hindi (hi-IN) or English (en-IN).`;
+      case 'aborted':
+        return 'Voice capture was interrupted. Click Voice Input to try again.';
+      default:
+        return `Voice capture stopped (${errCode || 'unknown error'}). You can edit the text or try again.`;
+    }
+  };
+
   const startVoiceCapture = () => {
     setError('');
+    setVoiceIsError(false);
     if (listening && recognitionRef.current) {
+      manualStopRef.current = true;
+      setVoiceStatus('Stopping voice capture...');
       try {
         recognitionRef.current.stop();
       } catch {
         setListening(false);
+        recognitionRef.current = null;
       }
+      return;
+    }
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+      setVoiceIsError(true);
+      setVoiceStatus('Microphone access requires HTTPS or localhost (http://localhost:5173).');
       return;
     }
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
+      setVoiceIsError(true);
       setVoiceStatus(
-        'Browser Web Speech API unavailable in this environment — please type your grievance in Marathi, Hindi, Hinglish, or English.'
+        'Browser Web Speech API unavailable in this browser — please use Chrome/Edge or type your grievance in Marathi, Hindi, Hinglish, or English.'
       );
       return;
     }
     try {
       if (recognitionRef.current) {
+        const old = recognitionRef.current;
+        recognitionRef.current = null;
         try {
-          recognitionRef.current.abort();
+          old.abort();
         } catch {
           // ignore
         }
       }
       const recognition = new SpeechRecognition();
       recognitionRef.current = recognition;
-      recognition.lang = voiceLang;
+      baseTextRef.current = complaintText.trimEnd();
+      gotTranscriptRef.current = false;
+      voiceErrorRef.current = '';
+      manualStopRef.current = false;
+
+      const activeLang = voiceLang;
+      recognition.lang = activeLang;
+      recognition.continuous = true;
       recognition.interimResults = true;
       recognition.maxAlternatives = 1;
       setListening(true);
-      setVoiceStatus(`Listening (${voiceLang})... speak naturally in Marathi, Hindi, or English.`);
+      setVoiceStatus(`Starting microphone (${activeLang})...`);
 
+      recognition.onstart = () => {
+        if (recognitionRef.current !== recognition) return;
+        setVoiceStatus(`Listening (${activeLang})... speak naturally in Marathi, Hindi, or English.`);
+      };
+      recognition.onaudiostart = () => {
+        if (recognitionRef.current !== recognition) return;
+        setVoiceStatus(`Microphone active (${activeLang}) — speak now...`);
+      };
+      recognition.onspeechstart = () => {
+        if (recognitionRef.current !== recognition) return;
+        setVoiceStatus(`Speech detected (${activeLang}) — transcribing...`);
+      };
       recognition.onresult = (event) => {
-        const transcript = Array.from(event.results)
-          .map((r) => r[0].transcript)
+        if (recognitionRef.current !== recognition) return;
+        const sessionTranscript = Array.from(event.results)
+          .map((r) => (r[0]?.transcript || '').trim())
+          .filter(Boolean)
           .join(' ');
-        setComplaintText(transcript);
+        if (sessionTranscript) {
+          gotTranscriptRef.current = true;
+          const combined = baseTextRef.current
+            ? `${baseTextRef.current} ${sessionTranscript}`
+            : sessionTranscript;
+          setComplaintText(combined);
+        }
+      };
+      recognition.onnomatch = () => {
+        if (recognitionRef.current !== recognition) return;
+        setVoiceStatus(`Could not recognize speech in ${activeLang}. Speak clearly or try switching language.`);
       };
       recognition.onerror = (ev) => {
+        if (recognitionRef.current !== recognition) return;
+        if (ev.error === 'aborted' && manualStopRef.current) {
+          return;
+        }
+        const msg = formatVoiceError(ev.error, activeLang);
+        voiceErrorRef.current = msg;
         setListening(false);
-        recognitionRef.current = null;
-        setVoiceStatus(`Voice capture stopped (${ev.error}). You can edit the text or try again.`);
+        setVoiceIsError(true);
+        setVoiceStatus(msg);
       };
       recognition.onend = () => {
+        if (recognitionRef.current !== recognition) return;
         setListening(false);
         recognitionRef.current = null;
-        setVoiceStatus('Voice transcript captured. Click "Review & Classify" to preview routing.');
+        if (voiceErrorRef.current) {
+          return;
+        }
+        if (gotTranscriptRef.current) {
+          setVoiceIsError(false);
+          setVoiceStatus('Voice transcript captured. Click "Review & Classify" to preview routing.');
+        } else if (manualStopRef.current) {
+          setVoiceIsError(true);
+          setVoiceStatus('Stopped before any speech was transcribed. Check your microphone input and try again.');
+        } else {
+          setVoiceIsError(true);
+          setVoiceStatus(
+            `No speech was transcribed (${activeLang}). Check your microphone input, ensure internet access for browser speech recognition, or try Chrome/Edge.`
+          );
+        }
       };
       recognition.start();
     } catch (err) {
       setListening(false);
       recognitionRef.current = null;
+      setVoiceIsError(true);
       setVoiceStatus(`Could not start microphone: ${err.message}`);
     }
   };
@@ -228,7 +318,23 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
                 className="select"
                 style={{ width: 'auto', padding: '5px 10px', fontSize: 12 }}
                 value={voiceLang}
-                onChange={(e) => setVoiceLang(e.target.value)}
+                onChange={(e) => {
+                  const nextLang = e.target.value;
+                  setVoiceLang(nextLang);
+                  if (listening && recognitionRef.current) {
+                    const activeRecognition = recognitionRef.current;
+                    recognitionRef.current = null;
+                    manualStopRef.current = true;
+                    try {
+                      activeRecognition.stop();
+                    } catch {
+                      // ignore stop errors
+                    }
+                    setListening(false);
+                    setVoiceIsError(false);
+                    setVoiceStatus(`Voice language changed to ${nextLang}. Click "Voice Input" to speak.`);
+                  }
+                }}
                 aria-label="Voice recognition language"
               >
                 <option value="mr-IN">मराठी (mr-IN)</option>
@@ -257,7 +363,15 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
           </div>
 
           {voiceStatus && (
-            <div style={{ fontSize: 12, color: 'var(--accent-cyan)', marginBottom: 10 }}>{voiceStatus}</div>
+            <div
+              style={{
+                fontSize: 12,
+                color: voiceIsError ? 'var(--accent-red)' : 'var(--accent-cyan)',
+                marginBottom: 10,
+              }}
+            >
+              {voiceStatus}
+            </div>
           )}
 
           <label style={{ display: 'block', fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 6 }}>

@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowRight, Clock, FileText, LogIn } from 'lucide-react';
 import { api } from '../api.js';
 import { getTranslator } from '../translations.js';
 
-export default function HistoryPanel({ authUser, lang = 'en', translatedStrings = null, refreshSignal, onOpenTrack, onOpenAuth }) {
-  const t = getTranslator(lang, translatedStrings);
+export default function HistoryPanel({ authUser, refreshSignal, onOpenTrack, onOpenAuth }) {
+  const t = getTranslator();
   const isCitizen = Boolean(authUser?.is_citizen);
   const isOfficer = Boolean(authUser?.is_officer);
 

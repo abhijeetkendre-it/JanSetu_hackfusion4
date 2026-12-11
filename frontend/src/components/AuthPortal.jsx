@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { ArrowLeft, CheckCircle2, KeyRound, Lock, Mail, Phone, Shield, UserCheck, UserPlus } from 'lucide-react';
 import { api } from '../api.js';
 import { getTranslator } from '../translations.js';
 
-export default function AuthPortal({ lang = 'en', translatedStrings = null, onCitizenSuccess, onOfficerSuccess }) {
-  const t = getTranslator(lang, translatedStrings);
+export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
+  const t = getTranslator();
 
   const [role, setRole] = useState('citizen'); // 'citizen' (default) | 'officer'
   const [citizenMode, setCitizenMode] = useState('signin'); // 'signin' | 'signup'

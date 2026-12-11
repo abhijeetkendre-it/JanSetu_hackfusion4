@@ -292,16 +292,6 @@ def safe_score_trace(
         logger.debug("Langfuse score_trace(%s) failed: %s", name, exc)
 
 
-def flush_langfuse() -> None:
-    client = get_langfuse_client()
-    if client is None:
-        return
-    try:
-        client.flush()
-    except Exception as exc:
-        logger.debug("Langfuse flush failed: %s", exc)
-
-
 def shutdown_langfuse() -> None:
     global _CLIENT_INSTANCE
     client = _CLIENT_INSTANCE

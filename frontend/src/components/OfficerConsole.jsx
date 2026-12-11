@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -878,13 +878,7 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
               </div>
             )}
 
-            <EvidencePanel
-              precedents={detail.rag_precedents}
-              synthesis={detail.rag_synthesis}
-              queryEmbedding={detail.rag_query_embedding}
-              audience="reviewer"
-              compact
-            />
+            <EvidencePanel precedents={detail.rag_precedents} compact />
           </div>
         )}
       </div>

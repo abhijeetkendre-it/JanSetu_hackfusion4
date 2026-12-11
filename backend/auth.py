@@ -15,7 +15,7 @@ import time
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Deque, Dict, Optional, Set, Tuple
+from typing import Any, Dict, Optional, Set, Tuple
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -128,10 +128,6 @@ class Principal:
         if self.is_admin or "*" in self.departments:
             return True
         return bool(department_id and department_id in self.departments)
-
-    def can_access_sensitive(self, department_id: str) -> bool:
-        """Check whether an authenticated officer is authorized for a sensitive case's department."""
-        return self.can_access_department(department_id)
 
 
 PUBLIC_PRINCIPAL = Principal(

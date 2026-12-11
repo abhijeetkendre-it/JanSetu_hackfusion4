@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, FileText, Search } from 'lucide-react';
 import { api } from '../api.js';
 import { getTranslator } from '../translations.js';
 
-export default function PublicPortal({ authUser, lang = 'en', translatedStrings = null, initialTrackId = '', refreshSignal }) {
-  const t = getTranslator(lang, translatedStrings);
+export default function PublicPortal({ authUser, initialTrackId = '', refreshSignal }) {
+  const t = getTranslator();
   const [trackId, setTrackId] = useState('');
   const [tracked, setTracked] = useState(null);
   const [trackedNotifs, setTrackedNotifs] = useState([]);

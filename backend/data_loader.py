@@ -449,16 +449,19 @@ class RuntimeStore:
                 self._ensure_grievance_columns(cur)
             conn.commit()
 
-    def _ensure_grievance_columns(self, cur: Any) -> None:
-        """Idempotently add newer columns to existing grievances tables without wiping data."""
+    def _get_table_columns(self, cur: Any, table_name: str) -> Set[str]:
         cur.execute(
             """
             SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
-            WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'grievances'
+            WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s
             """,
-            (self.mysql_database,),
+            (self.mysql_database, table_name),
         )
-        existing = {row[0] if isinstance(row, tuple) else row["COLUMN_NAME"] for row in cur.fetchall()}
+        return {row[0] if isinstance(row, tuple) else row["COLUMN_NAME"] for row in cur.fetchall()}
+
+    def _ensure_grievance_columns(self, cur: Any) -> None:
+        """Idempotently add newer columns to existing tables without wiping data."""
+        existing = self._get_table_columns(cur, "grievances")
         migrations = [
             ("citizen_name", "ALTER TABLE grievances ADD COLUMN citizen_name VARCHAR(120) NOT NULL DEFAULT '' AFTER pii_redacted_summary"),
             ("citizen_mobile", "ALTER TABLE grievances ADD COLUMN citizen_mobile VARCHAR(32) NOT NULL DEFAULT '' AFTER citizen_name"),
@@ -489,25 +492,11 @@ class RuntimeStore:
 
         self._backfill_citizen_email_hashes(cur)
 
-        cur.execute(
-            """
-            SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
-            WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'users'
-            """,
-            (self.mysql_database,),
-        )
-        usr_cols = {row[0] if isinstance(row, tuple) else row["COLUMN_NAME"] for row in cur.fetchall()}
+        usr_cols = self._get_table_columns(cur, "users")
         if usr_cols and "token_version" not in usr_cols:
             cur.execute("ALTER TABLE users ADD COLUMN token_version INT NOT NULL DEFAULT 1 AFTER is_active")
 
-        cur.execute(
-            """
-            SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
-            WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'audit_logs'
-            """,
-            (self.mysql_database,),
-        )
-        aud_cols = {row[0] if isinstance(row, tuple) else row["COLUMN_NAME"] for row in cur.fetchall()}
+        aud_cols = self._get_table_columns(cur, "audit_logs")
         for col_name, alter_sql in (
             ("prev_hash", "ALTER TABLE audit_logs ADD COLUMN prev_hash VARCHAR(64) NOT NULL DEFAULT '' AFTER trace_id"),
             ("entry_hash", "ALTER TABLE audit_logs ADD COLUMN entry_hash VARCHAR(64) NOT NULL DEFAULT '' AFTER prev_hash"),
@@ -515,25 +504,11 @@ class RuntimeStore:
             if col_name not in aud_cols:
                 cur.execute(alter_sql)
 
-        cur.execute(
-            """
-            SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
-            WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'citizen_users'
-            """,
-            (self.mysql_database,),
-        )
-        cit_cols = {row[0] if isinstance(row, tuple) else row["COLUMN_NAME"] for row in cur.fetchall()}
+        cit_cols = self._get_table_columns(cur, "citizen_users")
         if cit_cols and "password_hash" not in cit_cols:
             cur.execute("ALTER TABLE citizen_users ADD COLUMN password_hash VARCHAR(256) NOT NULL DEFAULT '' AFTER email")
 
-        cur.execute(
-            """
-            SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
-            WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'citizen_otps'
-            """,
-            (self.mysql_database,),
-        )
-        otp_cols = {row[0] if isinstance(row, tuple) else row["COLUMN_NAME"] for row in cur.fetchall()}
+        otp_cols = self._get_table_columns(cur, "citizen_otps")
         if otp_cols and "pending_password_hash" not in otp_cols:
             cur.execute(
                 "ALTER TABLE citizen_otps ADD COLUMN pending_password_hash VARCHAR(256) NOT NULL DEFAULT '' AFTER pending_mobile"
@@ -795,21 +770,6 @@ class RuntimeStore:
 
     def get_all_grievances(self) -> List[Dict[str, Any]]:
         rows = self._fetchall("SELECT * FROM grievances ORDER BY submission_date DESC, grievance_id DESC")
-        return [self._row_to_dict(r) for r in rows]
-
-    def get_open_grievances(
-        self, allowed_departments: Optional[Sequence[str]] = None
-    ) -> List[Dict[str, Any]]:
-        deny_all, dept_sql, dept_params = self._dept_scope_clause(allowed_departments)
-        if deny_all:
-            return []
-        where = "WHERE status IN ('Submitted', 'In Progress')"
-        if dept_sql:
-            where += f" AND {dept_sql}"
-        rows = self._fetchall(
-            f"SELECT * FROM grievances {where} ORDER BY submission_date DESC, grievance_id DESC",
-            dept_params,
-        )
         return [self._row_to_dict(r) for r in rows]
 
     def get_open_grievances_for_sla(
@@ -1385,7 +1345,7 @@ class RuntimeStore:
         }
 
     def get_table_schema_stats(self) -> Dict[str, Any]:
-        """Return row counts and columns for all 8 MySQL tables."""
+        """Return row counts and columns for all MySQL tables."""
         tables_info: List[Dict[str, Any]] = []
         for table in ALL_TABLES:
             cnt_row = self._fetchone(f"SELECT COUNT(*) AS cnt FROM {table}")

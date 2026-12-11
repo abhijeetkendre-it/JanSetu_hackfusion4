@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 # Rich multilingual keyword + colloquial phrase lexicon mapped to C001..C030
 CATEGORY_LEXICON: Dict[str, List[str]] = {
@@ -205,7 +205,7 @@ URGENCY_WORDS = {
     "urgent", "immediately", "emergency", "danger", "hazard", "sparking", "shock",
     "live wire", "threat", "attack", "harassment", "child", "flood", "collapse",
     "bleeding", "toxic", "धोका", "तात्काळ", "धमकी", "खतरा", "तुरंत", "करंट",
-    "dhoka", "khatra", "tatkal", "turant", "emergency",
+    "dhoka", "khatra", "tatkal", "turant",
 }
 
 MARATHI_MARKERS = {

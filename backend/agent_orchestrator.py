@@ -82,12 +82,6 @@ class AgentOrchestrator:
                 self.sla.refresh_stats(all_grievances)
                 self._known_index_version = self.store.get_index_version()
 
-    def refresh_indexes(self) -> None:
-        all_grievances = self.store.get_all_grievances()
-        self.rag.rebuild(all_grievances)
-        self.sla.refresh_stats(all_grievances)
-        self._known_index_version = self.store.get_index_version()
-
     def analyze_intake(
         self,
         complaint_text: str,

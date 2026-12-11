@@ -13,6 +13,8 @@ from collections import Counter, OrderedDict, defaultdict
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
+from backend.sla_engine import parse_ymd
+
 if TYPE_CHECKING:
     from backend.data_loader import RuntimeStore
 
@@ -159,13 +161,6 @@ def _tokenize_subwords_and_bigrams(text: str) -> List[str]:
         for i in range(0, min(len(compact) - 3, 240)):
             char_ngrams.append(f"c:{compact[i:i+4]}")
     return words + bigrams + char_ngrams
-
-
-def _parse_date(val: str) -> Optional[date]:
-    try:
-        return datetime.strptime(val.strip(), "%Y-%m-%d").date()
-    except (ValueError, AttributeError):
-        return None
 
 
 def _pack_vector(vec: List[float]) -> bytes:
@@ -369,13 +364,6 @@ class VectorRAGEngine:
         with self._lock:
             vec, concepts, terms, db_row = self._encode_record(rec)
         return (vec, concepts, terms), db_row
-
-    def persist_vector_for_record(self, rec: Dict[str, Any]) -> Tuple[List[float], List[Dict[str, Any]], set]:
-        """Encode and persist one record's dense vector into SQL (participates in active transaction)."""
-        precomputed, db_row = self.prepare_vector_payload(rec)
-        if self.store is not None:
-            self.store.upsert_vector_records([db_row])
-        return precomputed
 
     def upsert_in_memory(
         self,
@@ -585,8 +573,8 @@ class VectorRAGEngine:
 
         precedents: List[Dict[str, Any]] = []
         for final_score, dense_cos, rec, d_vec, d_terms in scored[:top_k]:
-            sub_d = _parse_date(rec.get("submission_date", ""))
-            res_d = _parse_date(rec.get("resolution_date", ""))
+            sub_d = parse_ymd(rec.get("submission_date", ""))
+            res_d = parse_ymd(rec.get("resolution_date", ""))
             days_taken = max(1, (res_d - sub_d).days) if (sub_d and res_d) else None
             sla_met = (days_taken <= rec["sla_days"]) if days_taken is not None else None
 
@@ -692,7 +680,6 @@ class VectorRAGEngine:
 
         synthesis = self._synthesize_precedents(
             precedents=precedents,
-            query_category_id=category_id,
             query_taluka=taluka,
             redact_sensitive=redact_sensitive,
         )
@@ -705,7 +692,6 @@ class VectorRAGEngine:
     def _synthesize_precedents(
         self,
         precedents: List[Dict[str, Any]],
-        query_category_id: Optional[str] = None,
         query_taluka: Optional[str] = None,
         redact_sensitive: bool = True,
     ) -> Dict[str, Any]:
@@ -850,27 +836,6 @@ class VectorRAGEngine:
             ),
         }
 
-    def search_precedents(
-        self,
-        query_text: str,
-        category_id: Optional[str] = None,
-        taluka: Optional[str] = None,
-        top_k: int = 5,
-        exclude_id: Optional[str] = None,
-        redact_sensitive: bool = True,
-        history_only: bool = True,
-    ) -> List[Dict[str, Any]]:
-        """Backwards-compatible wrapper returning only the ranked precedent list."""
-        return self.search_precedents_with_synthesis(
-            query_text=query_text,
-            category_id=category_id,
-            taluka=taluka,
-            top_k=top_k,
-            exclude_id=exclude_id,
-            redact_sensitive=redact_sensitive,
-            history_only=history_only,
-        )["precedents"]
-
     def detect_duplicates(
         self,
         query_text: str,
@@ -902,7 +867,7 @@ class VectorRAGEngine:
             if not (same_taluka or same_locality):
                 continue
 
-            sub_d = _parse_date(rec.get("submission_date", ""))
+            sub_d = parse_ymd(rec.get("submission_date", ""))
             days_apart = abs((ref_d - sub_d).days) if sub_d else 999
             is_open = rec["status"] in {"Submitted", "In Progress"}
             if not is_open and days_apart > window_days:

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Cpu, Database, Search, Sparkles } from 'lucide-react';
 import { api } from '../api.js';
 import EvidencePanel from './EvidencePanel.jsx';
@@ -281,12 +281,7 @@ export default function CaseMemoryRag({ categories, talukas, refreshSignal }) {
             </div>
           ) : (
             <div style={{ maxHeight: 740, overflowY: 'auto', paddingRight: 4 }}>
-              <EvidencePanel
-                precedents={result.precedents}
-                synthesis={result.synthesis}
-                queryEmbedding={result.query_embedding}
-                audience="both"
-              />
+              <EvidencePanel precedents={result.precedents} />
             </div>
           )}
         </div>

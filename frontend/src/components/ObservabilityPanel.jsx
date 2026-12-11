@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Activity, AlertCircle, BellRing, ExternalLink, FileText, Terminal, Webhook } from 'lucide-react';
 import { api } from '../api.js';
 

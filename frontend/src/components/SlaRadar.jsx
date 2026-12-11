@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlarmClock, AlertCircle, BarChart3, BellRing, CheckCircle2, Flame } from 'lucide-react';
 import { api } from '../api.js';
 

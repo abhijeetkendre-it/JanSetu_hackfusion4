@@ -342,24 +342,57 @@ def _build_user_payload(principal: Principal) -> Dict[str, Any]:
     return payload
 
 
-@app.post("/api/auth/login")
-def login(req: LoginRequest, request: Request, response: Response) -> Dict[str, Any]:
-    client_ip = extract_client_ip(request)
-    ip_retry = ip_login_rate_limiter.is_limited(client_ip)
-    if ip_retry is not None:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many login attempts from this network. Please try again later.",
-            headers={"Retry-After": str(ip_retry)},
-        )
-    rate_key = f"{client_ip}:{req.username.strip().lower()}"
-    retry_after = login_rate_limiter.is_limited(rate_key)
+def _raise_if_limited(limiter: Any, key: str, detail: str) -> None:
+    retry_after = limiter.is_limited(key)
     if retry_after is not None:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many login attempts. Please try again later.",
+            detail=detail,
             headers={"Retry-After": str(retry_after)},
         )
+
+
+def _sanitize_draft(
+    draft: Dict[str, Any], is_officer: bool, hide_personal_details: bool, is_sensitive: bool
+) -> Dict[str, Any]:
+    draft_clean = {**draft, "original_text": draft["pii_masked_text"]}
+    if not is_officer or hide_personal_details or is_sensitive:
+        draft_clean.pop("officer_masked_text", None)
+        draft_clean.pop("officer_normalized_english", None)
+    return draft_clean
+
+
+def _redact_citizen_notifications(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [
+        {
+            "notification_id": cn["notification_id"],
+            "grievance_id": cn["grievance_id"],
+            "event_type": cn["event_type"],
+            "channel": cn["channel"],
+            "subject": cn["subject"],
+            "message": cn["message"],
+            "delivery_status": cn["delivery_status"],
+            "is_simulated": cn["is_simulated"],
+            "created_at": cn["created_at"],
+        }
+        for cn in rows
+    ]
+
+
+@app.post("/api/auth/login")
+def login(req: LoginRequest, request: Request, response: Response) -> Dict[str, Any]:
+    client_ip = extract_client_ip(request)
+    _raise_if_limited(
+        ip_login_rate_limiter,
+        client_ip,
+        "Too many login attempts from this network. Please try again later.",
+    )
+    rate_key = f"{client_ip}:{req.username.strip().lower()}"
+    _raise_if_limited(
+        login_rate_limiter,
+        rate_key,
+        "Too many login attempts. Please try again later.",
+    )
     principal = authenticate_user(req.username, req.password)
     if not principal:
         ip_login_rate_limiter.check_and_record(client_ip)
@@ -409,13 +442,11 @@ def _issue_citizen_otp_challenge(
     pending_password_hash: str = "",
 ) -> Dict[str, Any]:
     rate_key = f"otp:{client_ip}:{clean_email}"
-    retry_after = login_rate_limiter.is_limited(rate_key)
-    if retry_after is not None:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many OTP requests for this email. Please wait a minute before requesting another code.",
-            headers={"Retry-After": str(retry_after)},
-        )
+    _raise_if_limited(
+        login_rate_limiter,
+        rate_key,
+        "Too many OTP requests for this email. Please wait a minute before requesting another code.",
+    )
     login_rate_limiter.check_and_record(rate_key)
 
     otp_code = f"{secrets.randbelow(10000):04d}"
@@ -453,13 +484,11 @@ def citizen_signup(
     request: Request,
 ) -> Dict[str, Any]:
     client_ip = extract_client_ip(request)
-    ip_retry = ip_login_rate_limiter.is_limited(client_ip)
-    if ip_retry is not None:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many attempts from this network. Please try again later.",
-            headers={"Retry-After": str(ip_retry)},
-        )
+    _raise_if_limited(
+        ip_login_rate_limiter,
+        client_ip,
+        "Too many attempts from this network. Please try again later.",
+    )
     clean_name = req.name.strip()
     clean_email = req.email.strip().lower()
     clean_mobile = re.sub(r"[^\d+\-\s]", "", req.mobile).strip()
@@ -493,25 +522,21 @@ def citizen_password_login(
     response: Response,
 ) -> Dict[str, Any]:
     client_ip = extract_client_ip(request)
-    ip_retry = ip_login_rate_limiter.is_limited(client_ip)
-    if ip_retry is not None:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many login attempts from this network. Please try again later.",
-            headers={"Retry-After": str(ip_retry)},
-        )
+    _raise_if_limited(
+        ip_login_rate_limiter,
+        client_ip,
+        "Too many login attempts from this network. Please try again later.",
+    )
     clean_email = req.email.strip().lower()
     if not _EMAIL_RE.match(clean_email):
         raise HTTPException(status_code=400, detail="Please enter a valid email address.")
 
     rate_key = f"cit_pwd:{client_ip}:{clean_email}"
-    retry_after = login_rate_limiter.is_limited(rate_key)
-    if retry_after is not None:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many login attempts. Please try again later.",
-            headers={"Retry-After": str(retry_after)},
-        )
+    _raise_if_limited(
+        login_rate_limiter,
+        rate_key,
+        "Too many login attempts. Please try again later.",
+    )
 
     citizen = store.get_citizen_by_email(clean_email)
     stored_hash = str(citizen.get("password_hash") or "") if citizen else ""
@@ -532,13 +557,11 @@ def citizen_password_login(
 @app.post("/api/citizen-auth/request-otp")
 def request_citizen_otp(req: CitizenOtpRequest, request: Request) -> Dict[str, Any]:
     client_ip = extract_client_ip(request)
-    ip_retry = ip_login_rate_limiter.is_limited(client_ip)
-    if ip_retry is not None:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many verification attempts from this network. Please wait and try again.",
-            headers={"Retry-After": str(ip_retry)},
-        )
+    _raise_if_limited(
+        ip_login_rate_limiter,
+        client_ip,
+        "Too many verification attempts from this network. Please wait and try again.",
+    )
     clean_email = req.email.strip().lower()
     if not _EMAIL_RE.match(clean_email):
         raise HTTPException(status_code=400, detail="Please enter a valid email address.")
@@ -564,13 +587,11 @@ def verify_citizen_otp(
     if not _EMAIL_RE.match(clean_email):
         raise HTTPException(status_code=400, detail="Invalid email address.")
     rate_key = f"otp_verify:{client_ip}:{clean_email}"
-    retry_after = login_rate_limiter.is_limited(rate_key)
-    if retry_after is not None:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many failed OTP attempts. Please wait and request a new code.",
-            headers={"Retry-After": str(retry_after)},
-        )
+    _raise_if_limited(
+        login_rate_limiter,
+        rate_key,
+        "Too many failed OTP attempts. Please wait and request a new code.",
+    )
 
     otp_row = store.get_citizen_otp(clean_email)
     if not otp_row:
@@ -844,20 +865,7 @@ def get_grievance_detail(
     )
     citizen_notifs = store.list_citizen_notifications(grievance_id=grievance_id, limit=25)
     if not show_unredacted:
-        citizen_notifs = [
-            {
-                "notification_id": cn["notification_id"],
-                "grievance_id": cn["grievance_id"],
-                "event_type": cn["event_type"],
-                "channel": cn["channel"],
-                "subject": cn["subject"],
-                "message": cn["message"],
-                "delivery_status": cn["delivery_status"],
-                "is_simulated": cn["is_simulated"],
-                "created_at": cn["created_at"],
-            }
-            for cn in citizen_notifs
-        ]
+        citizen_notifs = _redact_citizen_notifications(citizen_notifs)
     return {
         "grievance": {**record, "sla_info": sla_info},
         "rag_precedents": rag_out["precedents"],
@@ -896,11 +904,9 @@ def agent_intake(
         citizen_email=req.citizen_email,
         hide_personal_details=req.hide_personal_details,
     )
-    draft_clean = {**res["draft"], "original_text": res["draft"]["pii_masked_text"]}
-    if not principal.is_officer or req.hide_personal_details or res["policy"]["sensitive"]:
-        draft_clean.pop("officer_masked_text", None)
-        draft_clean.pop("officer_normalized_english", None)
-    res["draft"] = draft_clean
+    res["draft"] = _sanitize_draft(
+        res["draft"], principal.is_officer, req.hide_personal_details, res["policy"]["sensitive"]
+    )
     if not principal.is_officer:
         res["policy"] = {
             **res["policy"],
@@ -945,16 +951,14 @@ def create_grievance(
         citizen_user_id=citizen_user_id,
         background_tasks=background_tasks,
     )
-    draft_clean = {
-        **result["analysis"]["draft"],
-        "original_text": result["analysis"]["draft"]["pii_masked_text"],
-    }
-    if not principal.is_officer or req.hide_personal_details or result["analysis"]["policy"]["sensitive"]:
-        draft_clean.pop("officer_masked_text", None)
-        draft_clean.pop("officer_normalized_english", None)
     result["analysis"] = {
         **result["analysis"],
-        "draft": draft_clean,
+        "draft": _sanitize_draft(
+            result["analysis"]["draft"],
+            principal.is_officer,
+            req.hide_personal_details,
+            result["analysis"]["policy"]["sensitive"],
+        ),
     }
     if not principal.is_officer:
         grv = dict(result["public_view"])
@@ -1858,12 +1862,12 @@ def run_proactive_sla_sweep(
         safe_score_trace(
             root_span,
             name="sla_breached_count",
-            value=float(radar["summary_counts"].get("breached", 0)),
+            value=float(radar["summary_counts"].get("BREACHED", 0)),
         )
         safe_score_trace(
             root_span,
             name="sla_approaching_breach_count",
-            value=float(radar["summary_counts"].get("approaching_breach", 0)),
+            value=float(radar["summary_counts"].get("APPROACHING_BREACH", 0)),
         )
 
     return {
@@ -2037,20 +2041,7 @@ def get_grievance_citizen_notifications(
     show_unredacted = principal.is_officer and _can_view_unredacted(principal, g)
     rows = store.list_citizen_notifications(grievance_id=grievance_id, limit=50)
     if not show_unredacted:
-        rows = [
-            {
-                "notification_id": cn["notification_id"],
-                "grievance_id": cn["grievance_id"],
-                "event_type": cn["event_type"],
-                "channel": cn["channel"],
-                "subject": cn["subject"],
-                "message": cn["message"],
-                "delivery_status": cn["delivery_status"],
-                "is_simulated": cn["is_simulated"],
-                "created_at": cn["created_at"],
-            }
-            for cn in rows
-        ]
+        rows = _redact_citizen_notifications(rows)
     return {"notifications": rows}
 
 

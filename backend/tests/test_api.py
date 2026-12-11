@@ -371,7 +371,7 @@ def test_sql_schema_stats_mysql_ddl_and_dual_backend_helpers():
     vec_cols = {c["name"] for c in by_name["grievance_vectors"]["columns"]}
     assert {"grievance_id", "vector_blob", "top_concepts_json", "vector_preview_json"}.issubset(vec_cols)
 
-    # Verify MySQL/XAMPP DDL covers all 8 tables, foreign keys, and utf8mb4
+    # Verify MySQL/XAMPP DDL covers all tables, foreign keys, and utf8mb4
     ddl = MYSQL_SCHEMA_PATH.read_text(encoding="utf-8")
     for tbl in ALL_TABLES:
         assert f"CREATE TABLE IF NOT EXISTS {tbl}" in ddl
@@ -1776,9 +1776,4 @@ def test_langfuse_agent_workflow_instrumentation(monkeypatch):
     finally:
         langfuse_observer.reset_langfuse_client_for_tests(None)
         monkeypatch.setenv("LANGFUSE_ENABLED", "false")
-
-
-
-
-
 
