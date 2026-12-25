@@ -141,26 +141,35 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
   };
 
   return (
-    <div className="card" style={{ maxWidth: 460, margin: '32px auto' }}>
+    <div className="card" style={{ maxWidth: 460, margin: '28px auto' }}>
       <div className="card-header">
-        <h3 className="card-title">
-          {role === 'officer' ? (
-            <Shield size={18} color="var(--accent-blue)" />
-          ) : citizenMode === 'signup' ? (
-            <UserPlus size={18} color="var(--accent-blue)" />
-          ) : (
-            <UserCheck size={18} color="var(--accent-blue)" />
-          )}
-          {role === 'citizen' && citizenMode === 'signup' ? t('signUpHeading') : t('signInHeading')}
-        </h3>
+        <div>
+          <h3 className="card-title">
+            {role === 'officer' ? (
+              <Shield size={18} color="var(--accent-blue)" />
+            ) : citizenMode === 'signup' ? (
+              <UserPlus size={18} color="var(--accent-blue)" />
+            ) : (
+              <UserCheck size={18} color="var(--accent-blue)" />
+            )}
+            {role === 'citizen' && citizenMode === 'signup' ? t('signUpHeading') : t('signInHeading')}
+          </h3>
+          <div className="card-subtitle">
+            {role === 'officer'
+              ? 'Authorized Nanded District department officers & administrators.'
+              : 'Access your submitted grievances, live status updates, and profile.'}
+          </div>
+        </div>
       </div>
 
       {/* Role Selector (Citizen default | Officer) */}
       <div style={{ marginBottom: 14 }}>
-        <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+        <label htmlFor="auth-role-select" className="field-label">
           {t('roleLabel')}
         </label>
         <select
+          id="auth-role-select"
+          name="role"
           className="select"
           value={role}
           onChange={(e) => {
@@ -194,11 +203,10 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
       {role === 'citizen' ? (
         <>
           {/* Sign In / Sign Up Switcher */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 14 }}>
+          <div className="segmented-control" style={{ marginBottom: 14 }}>
             <button
               type="button"
-              className={`nav-tab ${citizenMode === 'signin' ? 'active' : ''}`}
-              style={{ justifyContent: 'center', border: '1px solid var(--border)' }}
+              className={`segmented-btn ${citizenMode === 'signin' ? 'active' : ''}`}
               onClick={() => {
                 setCitizenMode('signin');
                 setOtpStep('request');
@@ -210,8 +218,7 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
             </button>
             <button
               type="button"
-              className={`nav-tab ${citizenMode === 'signup' ? 'active' : ''}`}
-              style={{ justifyContent: 'center', border: '1px solid var(--border)' }}
+              className={`segmented-btn ${citizenMode === 'signup' ? 'active' : ''}`}
               onClick={() => {
                 setCitizenMode('signup');
                 setSignupStep('form');
@@ -225,11 +232,10 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
           {citizenMode === 'signin' ? (
             <>
               {/* Password vs 4-Digit OTP Toggle */}
-              <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
+              <div className="segmented-control" style={{ marginBottom: 14 }}>
                 <button
                   type="button"
-                  className={`pill-btn ${loginMethod === 'password' ? 'active' : ''}`}
-                  style={{ flex: 1, justifyContent: 'center', fontSize: 12.5, padding: '6px 10px' }}
+                  className={`segmented-btn ${loginMethod === 'password' ? 'active' : ''}`}
                   onClick={() => {
                     setLoginMethod('password');
                     setOtpStep('request');
@@ -241,8 +247,7 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
                 </button>
                 <button
                   type="button"
-                  className={`pill-btn ${loginMethod === 'otp' ? 'active' : ''}`}
-                  style={{ flex: 1, justifyContent: 'center', fontSize: 12.5, padding: '6px 10px' }}
+                  className={`segmented-btn ${loginMethod === 'otp' ? 'active' : ''}`}
                   onClick={() => {
                     setLoginMethod('otp');
                     setOtpStep('request');
@@ -257,12 +262,15 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
               {loginMethod === 'password' ? (
                 <form onSubmit={handleCitizenPasswordLogin} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+                    <label htmlFor="auth-login-email" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
                       {t('emailAddress')} <span style={{ color: 'var(--accent-red)' }}>*</span>
                     </label>
                     <div style={{ position: 'relative' }}>
                       <Mail size={14} style={{ position: 'absolute', left: 11, top: 12, color: 'var(--text-dim)' }} />
                       <input
+                        id="auth-login-email"
+                        name="email"
+                        autoComplete="email"
                         className="input"
                         type="email"
                         style={{ paddingLeft: 32 }}
@@ -275,12 +283,15 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
                   </div>
 
                   <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+                    <label htmlFor="auth-login-password" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
                       {t('passwordLabel')} <span style={{ color: 'var(--accent-red)' }}>*</span>
                     </label>
                     <div style={{ position: 'relative' }}>
                       <Lock size={14} style={{ position: 'absolute', left: 11, top: 12, color: 'var(--text-dim)' }} />
                       <input
+                        id="auth-login-password"
+                        name="password"
+                        autoComplete="current-password"
                         className="input"
                         type="password"
                         style={{ paddingLeft: 32 }}
@@ -299,12 +310,15 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
               ) : otpStep === 'request' ? (
                 <form onSubmit={handleRequestOtp} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+                    <label htmlFor="auth-otp-email" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
                       {t('emailAddress')} <span style={{ color: 'var(--accent-red)' }}>*</span>
                     </label>
                     <div style={{ position: 'relative' }}>
                       <Mail size={14} style={{ position: 'absolute', left: 11, top: 12, color: 'var(--text-dim)' }} />
                       <input
+                        id="auth-otp-email"
+                        name="email"
+                        autoComplete="email"
                         className="input"
                         type="email"
                         style={{ paddingLeft: 32 }}
@@ -324,10 +338,13 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
               ) : (
                 <form onSubmit={handleVerifyOtp} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div>
-                    <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+                    <label htmlFor="auth-signin-otp" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
                       4-Digit OTP <span style={{ color: 'var(--accent-red)' }}>*</span>
                     </label>
                     <input
+                      id="auth-signin-otp"
+                      name="otp"
+                      autoComplete="one-time-code"
                       className="input otp-input"
                       inputMode="numeric"
                       pattern="\d{4}"
@@ -376,10 +393,13 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
             /* Citizen Sign Up Step 1 (Name*, Mobile No., Email ID*, Set Password*) */
             <form onSubmit={handleCitizenSignup} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div>
-                <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+                <label htmlFor="auth-signup-name" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
                   {t('fullName')} <span style={{ color: 'var(--accent-red)' }}>*</span>
                 </label>
                 <input
+                  id="auth-signup-name"
+                  name="name"
+                  autoComplete="name"
                   className="input"
                   placeholder="e.g., Rahul Sharma"
                   value={name}
@@ -390,12 +410,15 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+                <label htmlFor="auth-signup-mobile" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
                   {t('mobileNumber')} <span style={{ color: 'var(--text-dim)' }}>({t('optional')})</span>
                 </label>
                 <div style={{ position: 'relative' }}>
                   <Phone size={14} style={{ position: 'absolute', left: 11, top: 12, color: 'var(--text-dim)' }} />
                   <input
+                    id="auth-signup-mobile"
+                    name="mobile"
+                    autoComplete="tel"
                     className="input"
                     style={{ paddingLeft: 32 }}
                     placeholder="e.g., 9876543210"
@@ -406,12 +429,15 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+                <label htmlFor="auth-signup-email" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
                   {t('emailAddress')} <span style={{ color: 'var(--accent-red)' }}>*</span>
                 </label>
                 <div style={{ position: 'relative' }}>
                   <Mail size={14} style={{ position: 'absolute', left: 11, top: 12, color: 'var(--text-dim)' }} />
                   <input
+                    id="auth-signup-email"
+                    name="email"
+                    autoComplete="email"
                     className="input"
                     type="email"
                     style={{ paddingLeft: 32 }}
@@ -424,12 +450,15 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+                <label htmlFor="auth-signup-password" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
                   {t('setPasswordLabel')} <span style={{ color: 'var(--accent-red)' }}>*</span>
                 </label>
                 <div style={{ position: 'relative' }}>
                   <Lock size={14} style={{ position: 'absolute', left: 11, top: 12, color: 'var(--text-dim)' }} />
                   <input
+                    id="auth-signup-password"
+                    name="password"
+                    autoComplete="new-password"
                     className="input"
                     type="password"
                     style={{ paddingLeft: 32 }}
@@ -451,10 +480,13 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
             /* Citizen Sign Up Step 2: Verify 4-Digit Email OTP */
             <form onSubmit={handleVerifyOtp} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div>
-                <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+                <label htmlFor="auth-signup-otp" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
                   4-Digit OTP <span style={{ color: 'var(--accent-red)' }}>*</span>
                 </label>
                 <input
+                  id="auth-signup-otp"
+                  name="otp"
+                  autoComplete="one-time-code"
                   className="input otp-input"
                   inputMode="numeric"
                   pattern="\d{4}"
@@ -503,10 +535,13 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
         /* Officer / Administrator Sign-In */
         <form onSubmit={handleOfficerLogin} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div>
-            <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+            <label htmlFor="auth-officer-username" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
               {t('usernameLabel')} <span style={{ color: 'var(--accent-red)' }}>*</span>
             </label>
             <input
+              id="auth-officer-username"
+              name="username"
+              autoComplete="username"
               className="input"
               placeholder="Officer username"
               value={officerUser}
@@ -515,10 +550,13 @@ export default function AuthPortal({ onCitizenSuccess, onOfficerSuccess }) {
             />
           </div>
           <div>
-            <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+            <label htmlFor="auth-officer-password" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
               {t('passwordLabel')} <span style={{ color: 'var(--accent-red)' }}>*</span>
             </label>
             <input
+              id="auth-officer-password"
+              name="password"
+              autoComplete="current-password"
               className="input"
               type="password"
               placeholder="Password"

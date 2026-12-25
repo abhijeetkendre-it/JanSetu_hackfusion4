@@ -23,8 +23,11 @@ CATEGORY_LEXICON: Dict[str, List[str]] = {
     ],
     "C004": [
         "irregular water", "no water", "water shortage", "low water pressure", "water supply", "tap dry",
+        "water not coming", "no water supply",
         "पाणी येत नाही", "पाणी पुरवठा", "कमी दाबाने पाणी", "पानी नहीं आ रहा", "पानी की कमी", "नल सूखा",
-        "paani nahi", "pani nahi", "paani yet nahi", "paani kam", "water nahi aa raha", "nal mein pani",
+        "paani nahi", "pani nahi", "paani yet nahi", "pani yet nahi", "pani nahi yet", "paani nahi yet",
+        "paani kam", "pani kami", "pani band", "paani band", "water nahi aa raha", "nal mein pani",
+        "nal ko pani nahi", "pani samasya", "paani samasya",
     ],
     "C005": [
         "water quality", "dirty water", "muddy water", "contaminated water", "smelly water", "unusual colour",
@@ -33,8 +36,11 @@ CATEGORY_LEXICON: Dict[str, List[str]] = {
     ],
     "C006": [
         "waste collection", "garbage van", "garbage truck", "missed waste", "trash not collected", "dustbin",
-        "कचरा गाडी", "कचरा उचलला नाही", "कचरा संकलन", "कचरा गाड़ी", "कूड़ा नहीं उठा", "कचरा नहीं उठाया",
-        "kachra gadi", "kachra nahi uthaya", "kachra collection", "ghanta gadi", "kuda nahi",
+        "garbage collection", "garbage not collected", "garbage",
+        "कचरा गाडी", "कचरा गाडी नाही", "कचरा गाडी आली नाही", "कचरा उचलला नाही", "कचरा संकलन",
+        "कचरा गाड़ी", "कचरा गाड़ी नहीं", "कूड़ा नहीं उठा", "कचरा नहीं उठाया",
+        "kachra gaadi", "kachra gadi", "kachra van", "kachra nahi uthaya", "kachra nahi", "kachra collection",
+        "ghanta gadi", "ghanta gaadi", "kuda nahi", "kuda gaadi", "kuda gadi",
     ],
     "C007": [
         "open dumping", "litter", "garbage dump", "heap of garbage", "plastic waste", "trash pile",
@@ -192,10 +198,15 @@ PHRASE_REPLACEMENTS: List[Tuple[str, str]] = [
     ("छेड़छाड़", "women safety / harassment concern"),
     ("बच्चे की सुरक्षा", "child protection concern"),
     ("paani nahi yet", "water supply is not arriving"),
+    ("paani yet nahi", "water supply is not arriving"),
+    ("pani yet nahi", "water supply is not arriving"),
+    ("pani nahi yet", "water supply is not arriving"),
     ("paani nahi aa raha", "water supply is not arriving"),
     ("rasta kharab", "road is damaged with potholes"),
     ("viij chi taar", "exposed electrical wire"),
     ("bijli ka taar", "exposed electrical wire"),
+    ("kachra gaadi", "waste collection vehicle"),
+    ("kachra gadi", "waste collection vehicle"),
     ("kachra nahi uthaya", "waste collection missed"),
     ("mahila suraksha", "women safety concern"),
     ("bal suraksha", "child protection concern"),
@@ -220,6 +231,27 @@ HINDI_MARKERS = {
     "कचरा", "नाली", "बिजली", "तार", "महिला", "बच्चे", "किसान", "राशन", "बाढ़",
     "nahi", "raha", "rahi", "hai", "hain", "humara", "mera", "kripya", "bahut",
     "sadak", "bijli", "kisan", "rashan", "ganda", "dhamki",
+}
+
+DEVANAGARI_TALUKA_MAP: Dict[str, str] = {
+    "अर्धापूर": "Ardhapur",
+    "हिमायतनगर": "Himayatnagar",
+    "धर्माबाद": "Dharmabad",
+    "देगलूर": "Degloor",
+    "मुदखेड": "Mudkhed",
+    "बिलोली": "Biloli",
+    "हदगांव": "Hadgaon",
+    "हदगाव": "Hadgaon",
+    "नायगांव": "Naigaon",
+    "नायगाव": "Naigaon",
+    "किनवट": "Kinwat",
+    "कंधार": "Kandhar",
+    "मुखेड": "Mukhed",
+    "नांदेड": "Nanded",
+    "भोकर": "Bhokar",
+    "माहूर": "Mahur",
+    "उमरी": "Umri",
+    "लोहा": "Loha",
 }
 
 
@@ -280,6 +312,12 @@ class MultilingualNLPEngine:
             for t in sorted(self.talukas.keys(), key=lambda x: -len(x)):
                 if re.search(rf"\b{re.escape(t.lower())}\b", lower):
                     taluka = t
+                    break
+
+        if not taluka:
+            for dev_tal, eng_tal in sorted(DEVANAGARI_TALUKA_MAP.items(), key=lambda x: -len(x[0])):
+                if dev_tal in text:
+                    taluka = eng_tal
                     break
 
         return taluka or "Unspecified Taluka", locality or "Unspecified Locality"

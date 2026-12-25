@@ -77,6 +77,12 @@ CREATE TABLE IF NOT EXISTS grievances (
     tracking_token_hash VARCHAR(64) NOT NULL DEFAULT '',
     citizen_user_id VARCHAR(32) NOT NULL DEFAULT '',
     citizen_email_hash VARCHAR(64) NOT NULL DEFAULT '',
+    location_lat DOUBLE NULL DEFAULT NULL,
+    location_lng DOUBLE NULL DEFAULT NULL,
+    location_accuracy_m DOUBLE NULL DEFAULT NULL,
+    location_label VARCHAR(255) NOT NULL DEFAULT '',
+    location_captured_at VARCHAR(48) NOT NULL DEFAULT '',
+    location_source VARCHAR(32) NOT NULL DEFAULT '',
     data_origin VARCHAR(48) NOT NULL DEFAULT 'SYNTHETIC_DEMO',
     created_at VARCHAR(48) NOT NULL,
     INDEX idx_grv_status (status),
@@ -297,4 +303,21 @@ CREATE TABLE IF NOT EXISTS citizen_otps (
     expires_at BIGINT NOT NULL,
     created_at VARCHAR(48) NOT NULL,
     INDEX idx_otp_exp (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Evidence Photos & Live Camera Attachments (EXIF-stripped, SHA-256 verified)
+CREATE TABLE IF NOT EXISTS grievance_attachments (
+    attachment_id VARCHAR(32) NOT NULL PRIMARY KEY,
+    grievance_id VARCHAR(32) NOT NULL,
+    file_name VARCHAR(160) NOT NULL,
+    mime_type VARCHAR(64) NOT NULL,
+    file_size INT NOT NULL,
+    capture_source VARCHAR(32) NOT NULL DEFAULT 'FILE_UPLOAD',
+    sha256_hash VARCHAR(64) NOT NULL,
+    image_blob LONGBLOB NOT NULL,
+    created_at VARCHAR(48) NOT NULL,
+    INDEX idx_att_grv (grievance_id),
+    CONSTRAINT fk_att_grievance
+      FOREIGN KEY (grievance_id) REFERENCES grievances(grievance_id)
+      ON UPDATE CASCADE ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

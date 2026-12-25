@@ -211,7 +211,7 @@ export default function SettingsPanel({
               <SettingsIcon size={18} color="var(--accent-blue)" />
               {t('settingsTitle')}
             </h3>
-            <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 4 }}>
+            <div className="card-subtitle">
               {t('settingsSubtitle')}
             </div>
           </div>
@@ -275,15 +275,7 @@ export default function SettingsPanel({
         </div>
 
         {/* 2. Appearance & Text Size */}
-        <div
-          style={{
-            padding: 14,
-            borderRadius: 12,
-            background: 'var(--bg-elev)',
-            border: '1px solid var(--border)',
-            marginBottom: 14,
-          }}
-        >
+        <div className="surface-box" style={{ marginBottom: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 14, marginBottom: 4 }}>
             {theme === 'dark' ? <Moon size={16} color="var(--accent-blue)" /> : <Sun size={16} color="var(--accent-amber)" />}
             Appearance &amp; Readability
@@ -291,10 +283,10 @@ export default function SettingsPanel({
           <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 12 }}>
             Switch between Light / Dark mode and adjust text size for easier reading.
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
+          <div className="segmented-control" style={{ marginBottom: 10 }}>
             <button
               type="button"
-              className={`btn ${theme === 'light' ? 'btn-primary' : ''}`}
+              className={`segmented-btn ${theme === 'light' ? 'active' : ''}`}
               onClick={() => onChangeTheme && onChangeTheme('light')}
             >
               <Sun size={15} />
@@ -302,17 +294,17 @@ export default function SettingsPanel({
             </button>
             <button
               type="button"
-              className={`btn ${theme === 'dark' ? 'btn-primary' : ''}`}
+              className={`segmented-btn ${theme === 'dark' ? 'active' : ''}`}
               onClick={() => onChangeTheme && onChangeTheme('dark')}
             >
               <Moon size={15} />
               {t('themeDark')}
             </button>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div className="segmented-control">
             <button
               type="button"
-              className={`btn ${(prefs.fontSize || 'standard') === 'standard' ? 'btn-primary' : ''}`}
+              className={`segmented-btn ${(prefs.fontSize || 'standard') === 'standard' ? 'active' : ''}`}
               onClick={() => onUpdatePrefs && onUpdatePrefs({ fontSize: 'standard' })}
             >
               <Type size={14} />
@@ -320,7 +312,7 @@ export default function SettingsPanel({
             </button>
             <button
               type="button"
-              className={`btn ${prefs.fontSize === 'large' ? 'btn-primary' : ''}`}
+              className={`segmented-btn ${prefs.fontSize === 'large' ? 'active' : ''}`}
               onClick={() => onUpdatePrefs && onUpdatePrefs({ fontSize: 'large' })}
             >
               <Type size={16} />
@@ -348,10 +340,12 @@ export default function SettingsPanel({
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <div>
-              <label style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
+              <label htmlFor="settings-voice-lang" style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
                 Default Voice Language
               </label>
               <select
+                id="settings-voice-lang"
+                name="voiceLang"
                 className="select"
                 value={prefs.voiceLang || 'mr-IN'}
                 onChange={(e) => onUpdatePrefs && onUpdatePrefs({ voiceLang: e.target.value })}
@@ -362,11 +356,13 @@ export default function SettingsPanel({
               </select>
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
+              <label htmlFor="settings-default-taluka" style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
                 <MapPin size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
                 Default Taluka
               </label>
               <select
+                id="settings-default-taluka"
+                name="defaultTaluka"
                 className="select"
                 value={prefs.defaultTaluka || ''}
                 onChange={(e) => onUpdatePrefs && onUpdatePrefs({ defaultTaluka: e.target.value })}
@@ -397,6 +393,7 @@ export default function SettingsPanel({
             Privacy &amp; Safety
           </div>
           <label
+            htmlFor="settings-default-hide"
             style={{
               display: 'flex',
               alignItems: 'flex-start',
@@ -408,6 +405,8 @@ export default function SettingsPanel({
             }}
           >
             <input
+              id="settings-default-hide"
+              name="defaultHideDetails"
               type="checkbox"
               style={{ marginTop: 2 }}
               checked={Boolean(prefs.defaultHideDetails)}
@@ -451,12 +450,15 @@ export default function SettingsPanel({
                 Signed in as <strong className="mono">{authUser.citizen_id}</strong> • {authUser.email}{' '}
                 <span className="badge badge-cyan" style={{ marginLeft: 4 }}>{t('roleCitizen')}</span>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+              <div className="grid-3" style={{ gap: 8 }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
+                  <label htmlFor="settings-profile-name" style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
                     Full Name
                   </label>
                   <input
+                    id="settings-profile-name"
+                    name="name"
+                    autoComplete="name"
                     className="input"
                     value={profileName}
                     onChange={(e) => setProfileName(e.target.value)}
@@ -465,10 +467,13 @@ export default function SettingsPanel({
                   />
                 </div>
                 <div>
-                  <label style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
+                  <label htmlFor="settings-profile-mobile" style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
                     Mobile Number
                   </label>
                   <input
+                    id="settings-profile-mobile"
+                    name="mobile"
+                    autoComplete="tel"
                     className="input"
                     placeholder="e.g., 9876543210"
                     value={profileMobile}
@@ -476,10 +481,13 @@ export default function SettingsPanel({
                   />
                 </div>
                 <div>
-                  <label style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
+                  <label htmlFor="settings-profile-password" style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
                     Set / Change Password
                   </label>
                   <input
+                    id="settings-profile-password"
+                    name="new_password"
+                    autoComplete="new-password"
                     className="input"
                     type="password"
                     placeholder="Leave blank to keep current"
@@ -536,9 +544,11 @@ export default function SettingsPanel({
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, fontSize: 13.5, marginBottom: 6 }}>
               <SlidersHorizontal size={15} color="var(--accent-blue)" />
-              Default Triage Queue Filter
+              <label htmlFor="settings-default-triage">Default Triage Queue Filter</label>
             </div>
             <select
+              id="settings-default-triage"
+              name="defaultTriageFilter"
               className="select"
               style={{ maxWidth: 320 }}
               value={prefs.defaultTriageFilter || 'all'}
@@ -572,8 +582,12 @@ export default function SettingsPanel({
                   </button>
                 </div>
 
-                <form onSubmit={handleCreateUser} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr auto', gap: 8, marginBottom: 10 }}>
+                <form onSubmit={handleCreateUser} className="grid-5-user" style={{ marginBottom: 10 }}>
                   <input
+                    id="admin-new-username"
+                    name="username"
+                    autoComplete="username"
+                    aria-label="New officer or admin username"
                     className="input"
                     placeholder="Username"
                     value={newUser.username}
@@ -581,6 +595,10 @@ export default function SettingsPanel({
                     required
                   />
                   <input
+                    id="admin-new-password"
+                    name="password"
+                    autoComplete="new-password"
+                    aria-label="New user password"
                     className="input"
                     type="password"
                     placeholder="Password (8+ chars)"
@@ -589,6 +607,9 @@ export default function SettingsPanel({
                     required
                   />
                   <select
+                    id="admin-new-role"
+                    name="role"
+                    aria-label="New user role"
                     className="select"
                     value={newUser.role}
                     onChange={(e) => setNewUser((p) => ({ ...p, role: e.target.value }))}
@@ -597,6 +618,9 @@ export default function SettingsPanel({
                     <option value="ADMIN">ADMIN</option>
                   </select>
                   <select
+                    id="admin-new-department"
+                    name="department"
+                    aria-label="New user department scope"
                     className="select"
                     value={newUser.department}
                     disabled={newUser.role === 'ADMIN'}
@@ -658,9 +682,12 @@ export default function SettingsPanel({
               >
                 <span style={{ fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
                   <Mail size={15} color="var(--accent-blue)" />
-                  SMTP Email Diagnostic:
+                  <label htmlFor="admin-smtp-test-email">SMTP Email Diagnostic:</label>
                 </span>
                 <input
+                  id="admin-smtp-test-email"
+                  name="to_email"
+                  autoComplete="email"
                   className="input"
                   type="email"
                   style={{ flex: 1, minWidth: 220 }}

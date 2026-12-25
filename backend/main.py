@@ -5,15 +5,29 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
 import time
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response, status
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -89,7 +103,7 @@ app.add_middleware(
     allow_origins=_ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "X-Tracking-Token"],
 )
 
 
@@ -99,7 +113,7 @@ async def add_security_headers(request: Request, call_next: Any) -> Any:
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    response.headers.setdefault("Permissions-Policy", "camera=(), geolocation=()")
+    response.headers.setdefault("Permissions-Policy", "camera=(self), geolocation=(self)")
     return response
 
 
@@ -174,6 +188,12 @@ class IntakeAnalyzeRequest(BaseModel):
     citizen_mobile: str = Field(default="", max_length=24)
     citizen_email: str = Field(default="", max_length=160)
     hide_personal_details: bool = False
+    location_lat: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    location_lng: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
+    location_accuracy_m: Optional[float] = Field(default=None, ge=0.0, le=100000.0)
+    location_label: str = Field(default="", max_length=255)
+    location_captured_at: str = Field(default="", max_length=48)
+    location_source: Literal["", "GPS_LIVE", "MAP_PIN", "MANUAL_COORDS"] = ""
 
 
 class GrievanceCreateRequest(BaseModel):
@@ -187,6 +207,22 @@ class GrievanceCreateRequest(BaseModel):
     citizen_mobile: str = Field(default="", max_length=24)
     citizen_email: str = Field(default="", max_length=160)
     hide_personal_details: bool = False
+    location_lat: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    location_lng: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
+    location_accuracy_m: Optional[float] = Field(default=None, ge=0.0, le=100000.0)
+    location_label: str = Field(default="", max_length=255)
+    location_captured_at: str = Field(default="", max_length=48)
+    location_source: Literal["", "GPS_LIVE", "MAP_PIN", "MANUAL_COORDS"] = ""
+
+
+class GrievanceLocationUpdateRequest(BaseModel):
+    location_lat: float = Field(..., ge=-90.0, le=90.0)
+    location_lng: float = Field(..., ge=-180.0, le=180.0)
+    location_accuracy_m: Optional[float] = Field(default=None, ge=0.0, le=100000.0)
+    location_label: str = Field(default="", max_length=255)
+    location_captured_at: str = Field(default="", max_length=48)
+    location_source: Literal["", "GPS_LIVE", "MAP_PIN", "MANUAL_COORDS"] = "GPS_LIVE"
+    tracking_token: str = Field(default="", max_length=64)
 
 
 class AssignRequest(BaseModel):
@@ -342,6 +378,156 @@ def _build_user_payload(principal: Principal) -> Dict[str, Any]:
     return payload
 
 
+def _validate_location_fields(
+    lat: Optional[float],
+    lng: Optional[float],
+    accuracy_m: Optional[float],
+    label: str,
+    captured_at: str,
+    source: str,
+) -> Dict[str, Any]:
+    if (lat is None) != (lng is None):
+        raise HTTPException(
+            status_code=422,
+            detail="Both latitude and longitude are required when sharing exact location.",
+        )
+    if lat is None or lng is None:
+        return {
+            "location_lat": None,
+            "location_lng": None,
+            "location_accuracy_m": None,
+            "location_label": "",
+            "location_captured_at": "",
+            "location_source": "",
+        }
+    if not (math.isfinite(lat) and math.isfinite(lng)):
+        raise HTTPException(status_code=422, detail="Invalid coordinates.")
+    if accuracy_m is not None and not math.isfinite(accuracy_m):
+        raise HTTPException(status_code=422, detail="Invalid location accuracy value.")
+    return {
+        "location_lat": round(float(lat), 7),
+        "location_lng": round(float(lng), 7),
+        "location_accuracy_m": round(float(accuracy_m), 1) if accuracy_m is not None else None,
+        "location_label": label.strip()[:255],
+        "location_captured_at": captured_at.strip() or datetime.now(timezone.utc).isoformat(),
+        "location_source": source.strip() or "GPS_LIVE",
+    }
+
+
+MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024
+MAX_ATTACHMENTS_PER_GRIEVANCE = 3
+
+
+def _strip_jpeg_metadata(data: bytes) -> bytes:
+    """Remove JPEG APP1..APP15 (EXIF/XMP/IPTC) and COM segments while keeping image scan data intact."""
+    out = bytearray(b"\xff\xd8")
+    i = 2
+    n = len(data)
+    while i < n:
+        if data[i] != 0xFF:
+            raise HTTPException(status_code=422, detail="Invalid JPEG structure.")
+        while i < n and data[i] == 0xFF:
+            i += 1
+        if i >= n:
+            break
+        marker = data[i]
+        i += 1
+        if marker == 0xD9:
+            out.extend(b"\xff\xd9")
+            break
+        if marker == 0xDA:
+            out.extend(b"\xff\xda")
+            out.extend(data[i:])
+            break
+        if marker == 0x00 or marker == 0x01 or (0xD0 <= marker <= 0xD7):
+            out.extend((0xFF, marker))
+            continue
+        if i + 2 > n:
+            raise HTTPException(status_code=422, detail="Truncated JPEG segment.")
+        seg_len = int.from_bytes(data[i : i + 2], "big")
+        if seg_len < 2 or i + seg_len > n:
+            raise HTTPException(status_code=422, detail="Invalid JPEG segment length.")
+        if not (0xE1 <= marker <= 0xEF or marker == 0xFE):
+            out.extend((0xFF, marker))
+            out.extend(data[i : i + seg_len])
+        i += seg_len
+    return bytes(out)
+
+
+def _strip_png_metadata(data: bytes) -> bytes:
+    """Remove PNG EXIF and text metadata chunks while keeping critical/display chunks intact."""
+    out = bytearray(data[:8])
+    i = 8
+    n = len(data)
+    drop_chunks = {b"eXIf", b"tEXt", b"zTXt", b"iTXt", b"tIME"}
+    while i + 12 <= n:
+        chunk_len = int.from_bytes(data[i : i + 4], "big")
+        chunk_type = data[i + 4 : i + 8]
+        chunk_end = i + 12 + chunk_len
+        if chunk_end > n:
+            raise HTTPException(status_code=422, detail="Invalid PNG chunk length.")
+        if chunk_type not in drop_chunks:
+            out.extend(data[i:chunk_end])
+        i = chunk_end
+        if chunk_type == b"IEND":
+            break
+    return bytes(out)
+
+
+def _validate_and_sanitize_image(raw_bytes: bytes, raw_filename: str) -> tuple[bytes, str, str]:
+    """Validate image magic bytes (JPEG/PNG/WEBP), strip EXIF metadata, and sanitize filename."""
+    if not raw_bytes:
+        raise HTTPException(status_code=422, detail="Uploaded image file is empty.")
+    if len(raw_bytes) > MAX_ATTACHMENT_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Image exceeds maximum allowed size of 3 MB after compression.",
+        )
+
+    clean_name = re.sub(r"[^a-zA-Z0-9._-]", "_", os.path.basename(raw_filename or "evidence.jpg"))[:120] or "evidence.jpg"
+    if raw_bytes[:3] == b"\xff\xd8\xff":
+        sanitized = _strip_jpeg_metadata(raw_bytes)
+        if not clean_name.lower().endswith((".jpg", ".jpeg")):
+            clean_name = f"{clean_name}.jpg"
+        return sanitized, "image/jpeg", clean_name
+    if raw_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+        sanitized = _strip_png_metadata(raw_bytes)
+        if not clean_name.lower().endswith(".png"):
+            clean_name = f"{clean_name}.png"
+        return sanitized, "image/png", clean_name
+    if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        if not clean_name.lower().endswith(".webp"):
+            clean_name = f"{clean_name}.webp"
+        return raw_bytes, "image/webp", clean_name
+
+    raise HTTPException(
+        status_code=422,
+        detail="Unsupported file format. Only JPEG, PNG, and WEBP images are allowed.",
+    )
+
+
+def _authorize_grievance_owner_or_officer(
+    grievance_id: str,
+    g: Dict[str, Any],
+    principal: Principal,
+    tracking_token: str = "",
+) -> bool:
+    """Authorize department officer/admin, owning citizen account, or valid tracking-token holder."""
+    if principal.is_officer:
+        _assert_department_access(principal, g)
+        return True
+    if principal.is_citizen and ":" in principal.actor:
+        cit_id = principal.actor.split(":", 1)[1]
+        cit = store.get_citizen_by_id(cit_id)
+        if store.is_grievance_owned_by_citizen(grievance_id, cit_id, cit["email"] if cit else ""):
+            return True
+    if tracking_token.strip():
+        has_tok, tok_ok = store.verify_tracking_token(grievance_id, tracking_token)
+        if has_tok and tok_ok:
+            return True
+    return False
+
+
 def _raise_if_limited(limiter: Any, key: str, detail: str) -> None:
     retry_after = limiter.is_limited(key)
     if retry_after is not None:
@@ -362,6 +548,9 @@ def _sanitize_draft(
     return draft_clean
 
 
+_TRACKING_CODE_MSG_RE = re.compile(r"\s*Tracking code:\s*TRK-[A-Za-z0-9]+\.?", re.IGNORECASE)
+
+
 def _redact_citizen_notifications(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [
         {
@@ -370,7 +559,7 @@ def _redact_citizen_notifications(rows: List[Dict[str, Any]]) -> List[Dict[str, 
             "event_type": cn["event_type"],
             "channel": cn["channel"],
             "subject": cn["subject"],
-            "message": cn["message"],
+            "message": _TRACKING_CODE_MSG_RE.sub("", str(cn.get("message", ""))).strip(),
             "delivery_status": cn["delivery_status"],
             "is_simulated": cn["is_simulated"],
             "created_at": cn["created_at"],
@@ -647,9 +836,18 @@ def get_my_citizen_grievances(
     if not cit:
         return {"grievances": []}
     rows = store.list_grievances_by_citizen_email(cit["email"], citizen_id=citizen_id)
+    att_counts = store.count_attachments_by_grievance_ids([g["grievance_id"] for g in rows])
     out = []
     for g in rows:
         item = PolicyGateEngine.redact_for_public(g)
+        if g.get("location_lat") is not None and g.get("location_lng") is not None:
+            item["location_lat"] = g["location_lat"]
+            item["location_lng"] = g["location_lng"]
+            item["location_accuracy_m"] = g.get("location_accuracy_m")
+            item["location_label"] = g.get("location_label", "")
+            item["location_captured_at"] = g.get("location_captured_at", "")
+            item["location_source"] = g.get("location_source", "")
+        item["attachment_count"] = att_counts.get(g["grievance_id"], 0)
         item["sla_info"] = orchestrator.sla.assess_grievance_sla(g)
         dept = catalog.department_by_id.get(g.get("department_id", ""), {})
         item["department_name"] = dept.get("department_name", g.get("department_id", ""))
@@ -794,6 +992,7 @@ def get_grievances_history(
     department_id: str = Query(default=""),
     sensitive_only: bool = Query(default=False),
     human_review_only: bool = Query(default=False),
+    location_only: bool = Query(default=False),
     search: str = Query(default=""),
     view_mode: str = Query(default="public"),
     limit: int = Query(default=60, ge=1, le=900),
@@ -813,21 +1012,87 @@ def get_grievances_history(
         allowed_departments=allowed_depts,
         sensitive_only=sensitive_only,
         human_review_only=human_review_only,
+        location_only=location_only,
         search=search,
         public_mode=(effective_mode == "public"),
         limit=limit,
         offset=offset,
     )
 
+    att_counts = store.count_attachments_by_grievance_ids([g["grievance_id"] for g in page_rows])
     page: List[Dict[str, Any]] = []
     for g in page_rows:
         sla_info = orchestrator.sla.assess_grievance_sla(g)
         show_unredacted = (effective_mode == "officer") and _can_view_unredacted(principal, g)
         item = dict(g) if show_unredacted else PolicyGateEngine.redact_for_public(g)
+        item["attachment_count"] = att_counts.get(g["grievance_id"], 0)
         item["sla_info"] = sla_info
         page.append(item)
 
     return {"total": total, "limit": limit, "offset": offset, "grievances": page}
+
+
+@app.get("/api/grievances/live-map")
+def get_live_incident_map(
+    include_resolved: bool = Query(default=False),
+    taluka: str = Query(default=""),
+    department_id: str = Query(default=""),
+    priority: str = Query(default=""),
+    limit: int = Query(default=300, ge=1, le=500),
+    principal: Principal = Depends(require_officer),
+) -> Dict[str, Any]:
+    """Return all GPS-pinned grievances scoped to the officer's departments for the Live Incident Map."""
+    orchestrator.ensure_fresh_indexes()
+    rows = store.list_grievances_with_location(
+        allowed_departments=_scoped_departments(principal),
+        include_resolved=include_resolved,
+        taluka=taluka,
+        department_id=department_id,
+        priority=priority,
+        limit=limit,
+    )
+    pins: List[Dict[str, Any]] = []
+    priority_counts: Dict[str, int] = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+    taluka_set: set[str] = set()
+    for g in rows:
+        sla_info = orchestrator.sla.assess_grievance_sla(g)
+        pri = str(g.get("priority") or "MEDIUM").upper()
+        priority_counts[pri] = priority_counts.get(pri, 0) + 1
+        if g.get("broad_location_taluka"):
+            taluka_set.add(g["broad_location_taluka"])
+        pins.append(
+            {
+                "grievance_id": g["grievance_id"],
+                "category_id": g["category_id"],
+                "category": g["category"],
+                "subcategory": g["subcategory"],
+                "department_id": g["department_id"],
+                "department_name": g["department_name"],
+                "broad_location_taluka": g["broad_location_taluka"],
+                "broad_location_locality": g["broad_location_locality"],
+                "submission_date": g["submission_date"],
+                "status": g["status"],
+                "priority": g["priority"],
+                "sla_days": g["sla_days"],
+                "sla_info": sla_info,
+                "sensitive": g["sensitive"],
+                "human_review_required": g["human_review_required"],
+                "complaint_snippet": (g.get("complaint_text") or "")[:140],
+                "location_lat": g["location_lat"],
+                "location_lng": g["location_lng"],
+                "location_accuracy_m": g.get("location_accuracy_m"),
+                "location_label": g.get("location_label", ""),
+                "location_captured_at": g.get("location_captured_at", ""),
+                "location_source": g.get("location_source", ""),
+            }
+        )
+    return {
+        "total": len(pins),
+        "include_resolved": include_resolved,
+        "priority_counts": priority_counts,
+        "talukas_count": len(taluka_set),
+        "pins": pins,
+    }
 
 
 @app.get("/api/grievances/{grievance_id}")
@@ -866,13 +1131,21 @@ def get_grievance_detail(
     citizen_notifs = store.list_citizen_notifications(grievance_id=grievance_id, limit=25)
     if not show_unredacted:
         citizen_notifs = _redact_citizen_notifications(citizen_notifs)
+    att_rows = store.list_attachments_meta(grievance_id)
+    can_view_atts = show_unredacted
+    if not can_view_atts and principal.is_citizen and ":" in principal.actor:
+        cit_id = principal.actor.split(":", 1)[1]
+        cit = store.get_citizen_by_id(cit_id)
+        can_view_atts = store.is_grievance_owned_by_citizen(grievance_id, cit_id, cit["email"] if cit else "")
     return {
-        "grievance": {**record, "sla_info": sla_info},
+        "grievance": {**record, "sla_info": sla_info, "attachment_count": len(att_rows)},
         "rag_precedents": rag_out["precedents"],
         "rag_synthesis": rag_out["synthesis"],
         "rag_query_embedding": None if (not show_unredacted and (g.get("sensitive") or g.get("identity_hiding"))) else rag_out["query_embedding"],
         "work_orders": work_orders,
         "citizen_notifications": citizen_notifs,
+        "attachments": att_rows if can_view_atts else [],
+        "attachment_count": len(att_rows),
         "has_pii_vault": bool(vault_meta),
         "pii_detected": vault_meta["pii_detected"] if vault_meta else [],
         "pii_access_request": pii_req,
@@ -891,6 +1164,14 @@ def agent_intake(
         _require_officer_view(principal, "Officer authentication required for officer intake view.")
     if req.citizen_email.strip() and "@" not in req.citizen_email.strip():
         raise HTTPException(status_code=422, detail="Please enter a valid email address.")
+    loc_data = _validate_location_fields(
+        req.location_lat,
+        req.location_lng,
+        req.location_accuracy_m,
+        req.location_label,
+        req.location_captured_at,
+        req.location_source,
+    )
     effective_mode = "officer" if (req.view_mode == "officer" and principal.is_officer) else "public"
     res = orchestrator.analyze_intake(
         complaint_text=req.complaint_text,
@@ -903,6 +1184,7 @@ def agent_intake(
         citizen_mobile=req.citizen_mobile,
         citizen_email=req.citizen_email,
         hide_personal_details=req.hide_personal_details,
+        **loc_data,
     )
     res["draft"] = _sanitize_draft(
         res["draft"], principal.is_officer, req.hide_personal_details, res["policy"]["sensitive"]
@@ -927,6 +1209,14 @@ def create_grievance(
         _enforce_public_rate_limit(request, "submit")
     if req.citizen_email.strip() and "@" not in req.citizen_email.strip():
         raise HTTPException(status_code=422, detail="Please enter a valid email address.")
+    loc_data = _validate_location_fields(
+        req.location_lat,
+        req.location_lng,
+        req.location_accuracy_m,
+        req.location_label,
+        req.location_captured_at,
+        req.location_source,
+    )
     # Never trust client-supplied actor identity when unauthenticated
     verified_actor = principal.actor if principal.authenticated else "CITIZEN_PORTAL"
     effective_mode = "officer" if principal.is_officer else "public"
@@ -949,6 +1239,7 @@ def create_grievance(
         citizen_email=req.citizen_email,
         hide_personal_details=req.hide_personal_details,
         citizen_user_id=citizen_user_id,
+        **loc_data,
         background_tasks=background_tasks,
     )
     result["analysis"] = {
@@ -1231,7 +1522,12 @@ def _execute_status_update(
             detail=f"Invalid status transition: '{current_status}' -> '{req.status}'.",
         )
 
-    if needs_human_review and req.status in {"Resolved", "Closed"} and len(req.resolution_text.strip()) < 10:
+    effective_resolution_text = req.resolution_text.strip() or (
+        str(g.get("resolution_text") or "").strip()
+        if current_status == "Resolved" and req.status == "Closed"
+        else ""
+    )
+    if needs_human_review and req.status in {"Resolved", "Closed"} and len(effective_resolution_text) < 10:
         raise HTTPException(
             status_code=422,
             detail="Sensitive or human-review cases require an officer resolution summary (at least 10 characters).",
@@ -1246,7 +1542,7 @@ def _execute_status_update(
     if req.status in {"Resolved", "Closed"}:
         updates["resolution_date"] = date.today().isoformat()
         updates["resolution_text"] = (
-            req.resolution_text.strip()
+            effective_resolution_text
             or f"Resolved by {actor} following verification and policy compliance."
         )
         updates["resolution_actor"] = "AI_SYSTEM_DEMO" if is_ai_actor else "HUMAN_OFFICER"
@@ -1501,6 +1797,220 @@ def submit_citizen_feedback(
         "grievance": PolicyGateEngine.redact_for_public(updated or g),
         "audit_id": audit["audit_id"],
     }
+
+
+@app.patch("/api/grievances/{grievance_id}/location")
+def update_grievance_live_location(
+    grievance_id: str,
+    req: GrievanceLocationUpdateRequest,
+    request: Request,
+    principal: Principal = Depends(get_optional_principal),
+) -> Dict[str, Any]:
+    """Attach or update exact live GPS/pin location for an active grievance."""
+    if not principal.is_officer:
+        _enforce_public_rate_limit(request, "location_update")
+
+    raw_g = store.get_grievance(grievance_id)
+    if not raw_g:
+        raise HTTPException(status_code=404, detail=f"Grievance {grievance_id} not found")
+    g = raw_g
+
+    authorized = False
+    actor_label = principal.actor if principal.authenticated else "CITIZEN_PORTAL"
+    if principal.is_officer:
+        _assert_department_access(principal, g)
+        authorized = True
+    elif principal.is_citizen and ":" in principal.actor:
+        cit_id = principal.actor.split(":", 1)[1]
+        cit = store.get_citizen_by_id(cit_id)
+        if store.is_grievance_owned_by_citizen(grievance_id, cit_id, cit["email"] if cit else ""):
+            authorized = True
+
+    if not authorized:
+        has_tok, tok_ok = store.verify_tracking_token(grievance_id, req.tracking_token)
+        if not (has_tok and tok_ok):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Valid citizen account ownership or tracking receipt token is required to update live location.",
+            )
+
+    if g["status"] in {"Resolved", "Closed"}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot update location for a {g['status']} grievance.",
+        )
+
+    loc_data = _validate_location_fields(
+        req.location_lat,
+        req.location_lng,
+        req.location_accuracy_m,
+        req.location_label,
+        req.location_captured_at,
+        req.location_source or "GPS_LIVE",
+    )
+    with store.transaction():
+        updated = store.update_grievance_fields(grievance_id, loc_data)
+        audit = store.append_audit_log(
+            actor=actor_label,
+            model_or_agent="LiveLocation-Updater",
+            confidence=1.0,
+            tool_action="UPDATE_LIVE_LOCATION",
+            affected_record=grievance_id,
+            policy_rule="EXACT_LOCATION_ATTACHED",
+            summary=f"Updated exact incident location ({loc_data['location_source']}) for {grievance_id}.",
+        )
+    if updated:
+        orchestrator.refresh_record(updated)
+
+    is_unredacted = principal.is_officer and _can_view_unredacted(principal, updated or g)
+    resp_g = dict(updated or g) if is_unredacted else PolicyGateEngine.redact_for_public(updated or g)
+    if not is_unredacted and updated:
+        # Return confirmed location to the authorized owner/token-holder who just updated it
+        resp_g["location_lat"] = updated.get("location_lat")
+        resp_g["location_lng"] = updated.get("location_lng")
+        resp_g["location_accuracy_m"] = updated.get("location_accuracy_m")
+        resp_g["location_label"] = updated.get("location_label", "")
+        resp_g["location_captured_at"] = updated.get("location_captured_at", "")
+        resp_g["location_source"] = updated.get("location_source", "")
+    return {
+        "grievance": resp_g,
+        "audit_id": audit["audit_id"],
+    }
+
+
+@app.post("/api/grievances/{grievance_id}/attachments")
+async def upload_grievance_attachment(
+    grievance_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    capture_source: str = Form(default="FILE_UPLOAD"),
+    tracking_token: str = Form(default=""),
+    principal: Principal = Depends(get_optional_principal),
+) -> Dict[str, Any]:
+    """Attach a live camera photo or uploaded image (EXIF-stripped, SHA-256 hashed) to a grievance."""
+    if not principal.is_officer:
+        _enforce_public_rate_limit(request, "attachment_upload")
+
+    g = store.get_grievance(grievance_id)
+    if not g:
+        raise HTTPException(status_code=404, detail=f"Grievance {grievance_id} not found")
+
+    if not _authorize_grievance_owner_or_officer(grievance_id, g, principal, tracking_token=tracking_token):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Valid citizen ownership, tracking receipt token, or officer authorization required to attach photos.",
+        )
+
+    if g["status"] in {"Resolved", "Closed"} and not principal.is_officer:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot attach photos to a {g['status']} grievance.",
+        )
+
+    existing = store.list_attachments_meta(grievance_id)
+    if len(existing) >= MAX_ATTACHMENTS_PER_GRIEVANCE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Maximum {MAX_ATTACHMENTS_PER_GRIEVANCE} evidence photos allowed per grievance.",
+        )
+
+    clean_source = capture_source.strip().upper()
+    if clean_source not in {"LIVE_CAMERA", "FILE_UPLOAD"}:
+        clean_source = "FILE_UPLOAD"
+
+    raw_bytes = await file.read(MAX_ATTACHMENT_BYTES + 1)
+    if len(raw_bytes) > MAX_ATTACHMENT_BYTES:
+        raise HTTPException(status_code=413, detail="Image exceeds maximum allowed size of 3 MB.")
+
+    sanitized_bytes, mime_type, clean_name = _validate_and_sanitize_image(raw_bytes, file.filename or "evidence.jpg")
+    sha256_hex = hashlib.sha256(sanitized_bytes).hexdigest()
+    actor_label = principal.actor if principal.authenticated else "CITIZEN_PORTAL"
+
+    with store.transaction():
+        created = store.create_attachment(
+            grievance_id=grievance_id,
+            file_name=clean_name,
+            mime_type=mime_type,
+            image_bytes=sanitized_bytes,
+            capture_source=clean_source,
+            sha256_hash=sha256_hex,
+        )
+        audit = store.append_audit_log(
+            actor=actor_label,
+            model_or_agent="EvidencePhotoVault",
+            confidence=1.0,
+            tool_action="ATTACH_EVIDENCE_PHOTO",
+            affected_record=grievance_id,
+            policy_rule="EXIF_STRIPPED_SHA256_EVIDENCE",
+            summary=(
+                f"Attached {clean_source} photo {created['attachment_id']} ({mime_type}, "
+                f"{created['file_size']} bytes, sha256={sha256_hex[:12]}...) to {grievance_id}."
+            ),
+        )
+    return {"attachment": created, "audit_id": audit["audit_id"]}
+
+
+@app.get("/api/grievances/{grievance_id}/attachments")
+def list_grievance_attachments(
+    grievance_id: str,
+    x_tracking_token: str = Header(default=""),
+    principal: Principal = Depends(get_optional_principal),
+) -> Dict[str, Any]:
+    """List attachment metadata for authorized officers/owners; public callers receive count only."""
+    g = store.get_grievance(grievance_id)
+    if not g:
+        raise HTTPException(status_code=404, detail=f"Grievance {grievance_id} not found")
+    rows = store.list_attachments_meta(grievance_id)
+    authorized = False
+    if principal.is_officer and _can_view_unredacted(principal, g):
+        authorized = True
+    elif principal.is_citizen or x_tracking_token.strip():
+        authorized = _authorize_grievance_owner_or_officer(
+            grievance_id, g, principal, tracking_token=x_tracking_token
+        )
+    return {
+        "attachment_count": len(rows),
+        "attachments": rows if authorized else [],
+    }
+
+
+@app.get("/api/grievances/{grievance_id}/attachments/{attachment_id}")
+def get_grievance_attachment_image(
+    grievance_id: str,
+    attachment_id: str,
+    x_tracking_token: str = Header(default=""),
+    principal: Principal = Depends(get_optional_principal),
+) -> Response:
+    """Stream an attached evidence photo only to authorized department officers, admins, or the owning citizen."""
+    g = store.get_grievance(grievance_id)
+    if not g:
+        raise HTTPException(status_code=404, detail=f"Grievance {grievance_id} not found")
+
+    if not _authorize_grievance_owner_or_officer(grievance_id, g, principal, tracking_token=x_tracking_token):
+        if not principal.authenticated and not x_tracking_token.strip():
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication or tracking token required to view evidence photos.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: evidence photo restricted to assigned department officer, admin, or owning citizen.",
+        )
+
+    att = store.get_attachment(grievance_id, attachment_id)
+    if not att:
+        raise HTTPException(status_code=404, detail=f"Attachment {attachment_id} not found")
+
+    return Response(
+        content=att["image_blob"],
+        media_type=att["mime_type"],
+        headers={
+            "Content-Disposition": f'inline; filename="{att["file_name"]}"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @app.post("/api/grievances/{grievance_id}/pii-access-request")

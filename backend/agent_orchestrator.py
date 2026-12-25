@@ -94,6 +94,12 @@ class AgentOrchestrator:
         citizen_mobile: str = "",
         citizen_email: str = "",
         hide_personal_details: bool = False,
+        location_lat: Optional[float] = None,
+        location_lng: Optional[float] = None,
+        location_accuracy_m: Optional[float] = None,
+        location_label: str = "",
+        location_captured_at: str = "",
+        location_source: str = "",
     ) -> Dict[str, Any]:
         """Dry-run conversational intake analysis (Steps 1-5) before final submission."""
         self.ensure_fresh_indexes()
@@ -450,11 +456,27 @@ class AgentOrchestrator:
                 value=1.0 if policy_out["human_review_required"] else 0.0,
             )
 
+        has_exact_location = location_lat is not None and location_lng is not None
+        live_location_meta = {
+            "has_exact_location": has_exact_location,
+            "location_lat": round(float(location_lat), 7) if has_exact_location else None,
+            "location_lng": round(float(location_lng), 7) if has_exact_location else None,
+            "location_accuracy_m": (
+                round(float(location_accuracy_m), 1)
+                if has_exact_location and location_accuracy_m is not None
+                else None
+            ),
+            "location_label": location_label.strip() if has_exact_location else "",
+            "location_captured_at": location_captured_at.strip() if has_exact_location else "",
+            "location_source": (location_source.strip() or "GPS_LIVE") if has_exact_location else "",
+        }
+
         return {
             "trace_id": trace_id,
             "channel": channel,
             "draft": nlp_out,
             "policy": policy_out,
+            "live_location": live_location_meta,
             "rag_precedents": precedents,
             "rag_synthesis": rag_synthesis,
             "rag_query_embedding": rag_query_embedding,
@@ -479,6 +501,12 @@ class AgentOrchestrator:
         citizen_email: str = "",
         hide_personal_details: bool = False,
         citizen_user_id: str = "",
+        location_lat: Optional[float] = None,
+        location_lng: Optional[float] = None,
+        location_accuracy_m: Optional[float] = None,
+        location_label: str = "",
+        location_captured_at: str = "",
+        location_source: str = "",
         background_tasks: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """Execute full 8-step Agentic Redressal pipeline, persisting record, work order, notifications & audit trail."""
@@ -513,10 +541,17 @@ class AgentOrchestrator:
                 citizen_mobile=citizen_mobile,
                 citizen_email=citizen_email,
                 hide_personal_details=hide_personal_details,
+                location_lat=location_lat,
+                location_lng=location_lng,
+                location_accuracy_m=location_accuracy_m,
+                location_label=location_label,
+                location_captured_at=location_captured_at,
+                location_source=location_source,
             )
             t_exec = time.perf_counter()
             draft = analysis["draft"]
             policy = analysis["policy"]
+            live_loc = analysis["live_location"]
             dups = analysis["duplicate_check"]
             sla = analysis["sla_forecast"]
             steps = list(analysis["trace_steps"])
@@ -691,6 +726,12 @@ class AgentOrchestrator:
                             "tracking_token_hash": tracking_token_hash,
                             "citizen_user_id": citizen_user_id.strip(),
                             "citizen_email_hash": hash_citizen_email(clean_email),
+                            "location_lat": live_loc["location_lat"],
+                            "location_lng": live_loc["location_lng"],
+                            "location_accuracy_m": live_loc["location_accuracy_m"],
+                            "location_label": live_loc["location_label"],
+                            "location_captured_at": live_loc["location_captured_at"],
+                            "location_source": live_loc["location_source"],
                             "data_origin": "LIVE_DEMO_SUBMISSION",
                         }
                     )
@@ -769,6 +810,7 @@ class AgentOrchestrator:
                                 "sla_due_date": sla["due_date"],
                                 "sensitive_masked": policy["identity_hiding"],
                                 "human_review_required": policy["human_review_required"],
+                                "has_exact_location": live_loc["has_exact_location"],
                                 "related_cluster_ids": related_ids,
                             },
                         }
@@ -810,7 +852,8 @@ class AgentOrchestrator:
                         policy_rule=policy["policy_note"],
                         summary=(
                             f"Processed {draft['detected_language']} complaint ({channel}) -> {draft['category_id']} "
-                            f"[{policy['execution_mode']}], linked={len(related_ids)}, WO={work_order['work_order_id']}."
+                            f"[{policy['execution_mode']}], linked={len(related_ids)}, WO={work_order['work_order_id']}"
+                            f"{', exact_location=' + live_loc['location_source'] if live_loc['has_exact_location'] else ''}."
                         ),
                         trace_id=trace_id,
                     )
@@ -852,6 +895,7 @@ class AgentOrchestrator:
                 sla_latest = self.sla.assess_grievance_sla(record)
 
                 # Dispatch citizen receipt notification (Email via SMTP if configured or simulated + SMS/In-App log)
+                # Never persist secret tracking_token in citizen_notifications (returned only in submission receipt)
                 citizen_notif = self.notifier.notify_grievance_update(
                     grievance=record,
                     event_type="GRIEVANCE_AUTO_RESOLVED" if ai_auto_closed else "GRIEVANCE_SUBMITTED",
@@ -859,7 +903,7 @@ class AgentOrchestrator:
                     message=(
                         f"Your grievance {grievance_id} ({draft['category']} — {draft['subcategory']}) has been registered "
                         f"with {policy['responsible_department']}. Current status: {record['status']}. "
-                        f"Expected SLA due date: {sla_latest['due_date']}. Tracking code: {tracking_token}."
+                        f"Expected SLA due date: {sla_latest['due_date']}."
                     ),
                     raw_email=clean_email,
                     raw_mobile=clean_mobile,

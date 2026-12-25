@@ -12,6 +12,7 @@ os.environ.setdefault("MYSQL_PORT", "3306")
 os.environ.setdefault("MYSQL_USER", "root")
 os.environ.setdefault("MYSQL_PASSWORD", "")
 os.environ["MYSQL_DATABASE"] = os.environ.get("MYSQL_TEST_DATABASE", "jansetu_grievance_test")
+os.environ["SEED_MOCK_HISTORY"] = "true"
 os.environ["AUTH_SECRET"] = "pytest-test-secret-32-chars-minimum"
 os.environ["PII_ENCRYPTION_KEY"] = "pytest-pii-vault-secret-32-chars-min"
 os.environ["SMTP_HOST"] = ""
@@ -360,7 +361,7 @@ def test_sql_schema_stats_mysql_ddl_and_dual_backend_helpers():
     schema_res = client.get("/api/db/schema-stats", headers=_officer_headers())
     assert schema_res.status_code == 200
     schema = schema_res.json()
-    assert schema["table_count"] == 11
+    assert schema["table_count"] == 12
     by_name = {t["table_name"]: t for t in schema["tables"]}
     assert set(by_name.keys()) == set(ALL_TABLES)
     assert by_name["departments"]["row_count"] == 20
@@ -1776,4 +1777,367 @@ def test_langfuse_agent_workflow_instrumentation(monkeypatch):
     finally:
         langfuse_observer.reset_langfuse_client_for_tests(None)
         monkeypatch.setenv("LANGFUSE_ENABLED", "false")
+
+
+def test_public_notification_hides_tracking_token_and_nlp_romanized_devanagari_fixes():
+    # 1. Public grievance detail & notifications must never expose secret tracking_token
+    sub = client.post(
+        "/api/grievances",
+        json={
+            "complaint_text": "Water pipeline leaking near Kinwat Town main road",
+            "taluka": "Kinwat",
+            "locality": "Kinwat Town",
+        },
+    )
+    assert sub.status_code == 200
+    body = sub.json()
+    gid = body["grievance"]["grievance_id"]
+    trk = body["tracking_token"]
+    assert trk.startswith("TRK-")
+    assert trk not in str(body["citizen_notification"])
+
+    pub_detail = client.get(f"/api/grievances/{gid}")
+    assert pub_detail.status_code == 200
+    assert trk not in str(pub_detail.json()["citizen_notifications"])
+
+    pub_notifs = client.get(f"/api/grievances/{gid}/notifications")
+    assert pub_notifs.status_code == 200
+    assert trk not in str(pub_notifs.json()["notifications"])
+
+    # 2. Romanized Marathi single-vowel water shortage -> C004 + Kinwat
+    rm_water = orchestrator.nlp.classify("amchya bhagat kinwat madhe pani yet nahi 3 divas zale")
+    assert rm_water["category_id"] == "C004"
+    assert rm_water["broad_location_taluka"] == "Kinwat"
+
+    # 3. Hinglish kachra gaadi + garbage -> C006 + Bhokar Town
+    hi_waste = orchestrator.nlp.classify("Bhokar Town mein kachra gaadi nahi aayi aur road par garbage faila hai")
+    assert hi_waste["category_id"] == "C006"
+    assert hi_waste["broad_location_taluka"] == "Bhokar"
+    assert hi_waste["broad_location_locality"] == "Bhokar Town"
+
+    # 4. Devanagari taluka name (देगलूर -> Degloor) + electrical hazard -> C010
+    dev_elec = orchestrator.nlp.classify("देगलूर मध्ये शाळेजवळ विजेची तार तुटून स्पार्किंग होत आहे")
+    assert dev_elec["category_id"] == "C010"
+    assert dev_elec["broad_location_taluka"] == "Degloor"
+
+    # 5. Closing an already-Resolved sensitive grievance without re-sending resolution_text preserves it
+    off_h = _officer_headers()
+    sens_sub = client.post(
+        "/api/grievances",
+        json={"complaint_text": "Child labour and minor safety issue near Degloor school"},
+    )
+    assert sens_sub.status_code == 200
+    sgid = sens_sub.json()["grievance"]["grievance_id"]
+    res_note = "Child protection team visited site and ensured minor safety."
+    assert (
+        client.patch(
+            f"/api/grievances/{sgid}/status",
+            headers=off_h,
+            json={"status": "Resolved", "resolution_text": res_note},
+        ).status_code
+        == 200
+    )
+    close_res = client.patch(
+        f"/api/grievances/{sgid}/status",
+        headers=off_h,
+        json={"status": "Closed"},
+    )
+    assert close_res.status_code == 200
+    assert close_res.json()["grievance"]["resolution_text"] == res_note
+
+
+def test_live_location_sharing_privacy_and_officer_inspection():
+    # 1. Partial coordinates (lat without lng) must be rejected with 422
+    bad_intake = client.post(
+        "/api/agent/intake",
+        json={
+            "complaint_text": "Pothole near Vazirabad junction Nanded.",
+            "location_lat": 19.155,
+        },
+    )
+    assert bad_intake.status_code == 422
+
+    # 2. Citizen signs in via OTP and submits grievance with exact GPS live location
+    otp_req = client.post(
+        "/api/citizen-auth/request-otp",
+        json={"email": "gps.citizen@example.com", "name": "Asha Patil"},
+    )
+    assert otp_req.status_code == 200
+    otp_code = otp_req.json()["dev_otp_preview"]
+    ver = client.post(
+        "/api/citizen-auth/verify-otp",
+        json={"email": "gps.citizen@example.com", "otp": otp_code},
+    )
+    assert ver.status_code == 200
+    cit_headers = {"Authorization": f"Bearer {ver.json()['access_token']}"}
+
+    sub = client.post(
+        "/api/grievances",
+        headers=cit_headers,
+        json={
+            "complaint_text": "Huge pothole and broken tar road near Vazirabad Chowk Nanded.",
+            "taluka": "Nanded",
+            "locality": "Vazirabad",
+            "category_id": "C001",
+            "location_lat": 19.1567891,
+            "location_lng": 77.3145672,
+            "location_accuracy_m": 11.4,
+            "location_label": "Near Vazirabad Chowk Signal, Nanded",
+            "location_source": "GPS_LIVE",
+        },
+    )
+    assert sub.status_code == 200
+    sub_body = sub.json()
+    gid = sub_body["grievance"]["grievance_id"]
+    trk = sub_body["tracking_token"]
+    assert sub_body["grievance"]["has_exact_location"] is True
+    # Public receipt redacts raw GPS coords
+    assert sub_body["public_view"]["location_lat"] is None
+    assert sub_body["public_view"]["location_lng"] is None
+    assert sub_body["public_view"]["has_exact_location"] is True
+
+    # 3. Public detail never leaks exact GPS coordinates
+    pub_detail = client.get(f"/api/grievances/{gid}").json()["grievance"]
+    assert pub_detail["has_exact_location"] is True
+    assert pub_detail["location_lat"] is None
+    assert pub_detail["location_lng"] is None
+
+    # 4. Citizen sees their own shared coordinates in /api/citizen/my-grievances
+    my_cases = client.get("/api/citizen/my-grievances", headers=cit_headers).json()["grievances"]
+    mine = next(x for x in my_cases if x["grievance_id"] == gid)
+    assert abs(mine["location_lat"] - 19.1567891) < 1e-6
+    assert abs(mine["location_lng"] - 77.3145672) < 1e-6
+
+    # 5. Authorized department officer (pwd_officer for D001/C001) CAN view exact coordinates & filter location_only
+    pwd_headers = _officer_headers("pwd_officer", "pytest-pwd-pass")
+    off_detail = client.get(f"/api/grievances/{gid}?view_mode=officer", headers=pwd_headers).json()["grievance"]
+    assert abs(off_detail["location_lat"] - 19.1567891) < 1e-6
+    assert abs(off_detail["location_lng"] - 77.3145672) < 1e-6
+    assert off_detail["location_accuracy_m"] == 11.4
+    assert off_detail["location_label"] == "Near Vazirabad Chowk Signal, Nanded"
+    assert off_detail["location_source"] == "GPS_LIVE"
+
+    loc_hist = client.get(
+        "/api/grievances/history?view_mode=officer&location_only=true",
+        headers=pwd_headers,
+    )
+    assert loc_hist.status_code == 200
+    assert any(r["grievance_id"] == gid for r in loc_hist.json()["grievances"])
+
+    # 6. Sensitive case with exact location hides exact coords from cross-dept officer, shows to authorized officer
+    sens = client.post(
+        "/api/grievances",
+        json={
+            "complaint_text": "Women harassment threat near Nanded bus stand.",
+            "taluka": "Nanded",
+            "category_id": "C017",
+            "location_lat": 19.1601,
+            "location_lng": 77.3199,
+            "location_source": "GPS_LIVE",
+        },
+    )
+    assert sens.status_code == 200
+    sgid = sens.json()["grievance"]["grievance_id"]
+    cross_view = client.get(f"/api/grievances/{sgid}?view_mode=officer", headers=pwd_headers).json()["grievance"]
+    assert cross_view["has_exact_location"] is True
+    assert cross_view["location_lat"] is None
+    assert cross_view["location_lng"] is None
+
+    global_headers = _officer_headers("officer", "pytest-officer-pass")
+    auth_view = client.get(f"/api/grievances/{sgid}?view_mode=officer", headers=global_headers).json()["grievance"]
+    assert abs(auth_view["location_lat"] - 19.1601) < 1e-5
+    assert abs(auth_view["location_lng"] - 77.3199) < 1e-5
+
+    # 7. Updating live location via PATCH /location requires ownership or valid tracking token
+    unauth_patch = client.patch(
+        f"/api/grievances/{gid}/location",
+        json={"location_lat": 19.2, "location_lng": 77.4, "tracking_token": "TRK-WRONG"},
+    )
+    assert unauth_patch.status_code == 403
+
+    tok_patch = client.patch(
+        f"/api/grievances/{gid}/location",
+        json={
+            "location_lat": 19.1572,
+            "location_lng": 77.3151,
+            "location_accuracy_m": 6.5,
+            "location_label": "Updated exact pothole spot",
+            "location_source": "GPS_LIVE",
+            "tracking_token": trk,
+        },
+    )
+    assert tok_patch.status_code == 200
+    assert abs(tok_patch.json()["grievance"]["location_lat"] - 19.1572) < 1e-5
+
+    off_updated = client.get(f"/api/grievances/{gid}?view_mode=officer", headers=pwd_headers).json()["grievance"]
+    assert abs(off_updated["location_lat"] - 19.1572) < 1e-5
+    assert off_updated["location_accuracy_m"] == 6.5
+    assert off_updated["location_label"] == "Updated exact pothole spot"
+
+    # 8. Live Incident Map endpoint requires officer auth and enforces department RBAC
+    assert client.get("/api/grievances/live-map").status_code == 401
+    assert client.get("/api/grievances/live-map", headers=cit_headers).status_code == 403
+
+    pwd_map = client.get("/api/grievances/live-map", headers=pwd_headers)
+    assert pwd_map.status_code == 200
+    pwd_pins = pwd_map.json()["pins"]
+    assert any(p["grievance_id"] == gid for p in pwd_pins)
+    # D001 officer must NOT see C017 (D017) pin on the live map
+    assert not any(p["grievance_id"] == sgid for p in pwd_pins)
+
+    global_map = client.get("/api/grievances/live-map", headers=global_headers)
+    assert global_map.status_code == 200
+    global_ids = {p["grievance_id"] for p in global_map.json()["pins"]}
+    assert gid in global_ids and sgid in global_ids
+
+    # Resolving gid excludes it from active-only live-map, until include_resolved=true
+    res_ok = client.patch(
+        f"/api/grievances/{gid}/status",
+        headers=pwd_headers,
+        json={"status": "Resolved", "resolution_text": "Pothole repaired."},
+    )
+    assert res_ok.status_code == 200
+    active_only_ids = {p["grievance_id"] for p in client.get("/api/grievances/live-map", headers=pwd_headers).json()["pins"]}
+    assert gid not in active_only_ids
+    with_res_ids = {
+        p["grievance_id"]
+        for p in client.get("/api/grievances/live-map?include_resolved=true", headers=pwd_headers).json()["pins"]
+    }
+    assert gid in with_res_ids
+
+
+def test_evidence_photo_upload_exif_stripping_sha256_and_rbac():
+    import hashlib
+
+    # 1. Submit a routine C001 grievance and a sensitive C017 grievance
+    sub = client.post(
+        "/api/grievances",
+        json={
+            "complaint_text": "Road surface broken near Vazirabad junction Nanded.",
+            "taluka": "Nanded",
+            "category_id": "C001",
+            "citizen_name": "Meera Joshi",
+            "citizen_mobile": "9822001122",
+        },
+    )
+    assert sub.status_code == 200
+    gid = sub.json()["grievance"]["grievance_id"]
+    trk = sub.json()["tracking_token"]
+
+    # 2. Invalid non-image payload must be rejected (422)
+    bad_up = client.post(
+        f"/api/grievances/{gid}/attachments",
+        data={"capture_source": "FILE_UPLOAD", "tracking_token": trk},
+        files={"file": ("evil.exe", b"MZ-not-an-image", "application/octet-stream")},
+    )
+    assert bad_up.status_code == 422
+
+    # 3. JPEG containing an APP1 EXIF marker must strip the EXIF segment while preserving image scan
+    exif_secret = b"Exif\x00\x00FAKE_CAMERA_GPS"
+    app1_seg = b"\xff\xe1" + (len(exif_secret) + 2).to_bytes(2, "big") + exif_secret
+    app0_seg = b"\xff\xe0\x00\x07JFIF\x00"
+    sos_and_eoi = b"\xff\xda\x00\x02\xaa\xbb\xff\xd9"
+    fake_jpeg = b"\xff\xd8" + app0_seg + app1_seg + sos_and_eoi
+
+    up1 = client.post(
+        f"/api/grievances/{gid}/attachments",
+        data={"capture_source": "LIVE_CAMERA", "tracking_token": trk},
+        files={"file": ("pothole_live.jpg", fake_jpeg, "image/jpeg")},
+    )
+    assert up1.status_code == 200
+    att1 = up1.json()["attachment"]
+    assert att1["capture_source"] == "LIVE_CAMERA"
+    assert att1["mime_type"] == "image/jpeg"
+
+    # Public detail shows count=1, but attachments list is redacted ([])
+    pub_detail = client.get(f"/api/grievances/{gid}").json()
+    assert pub_detail["attachment_count"] == 1
+    assert pub_detail["attachments"] == []
+
+    # Unauthenticated image fetch returns 401; wrong token returns 403
+    assert client.get(f"/api/grievances/{gid}/attachments/{att1['attachment_id']}").status_code == 401
+    assert (
+        client.get(
+            f"/api/grievances/{gid}/attachments/{att1['attachment_id']}",
+            headers={"X-Tracking-Token": "TRK-WRONG"},
+        ).status_code
+        == 403
+    )
+
+    # Assigned department officer (pwd_officer for D001) CAN view metadata & download sanitized bytes
+    pwd_headers = _officer_headers("pwd_officer", "pytest-pwd-pass")
+    off_detail = client.get(f"/api/grievances/{gid}?view_mode=officer", headers=pwd_headers).json()
+    assert len(off_detail["attachments"]) == 1
+
+    dl = client.get(f"/api/grievances/{gid}/attachments/{att1['attachment_id']}", headers=pwd_headers)
+    assert dl.status_code == 200
+    assert dl.headers["content-type"] == "image/jpeg"
+    assert b"FAKE_CAMERA_GPS" not in dl.content
+    assert hashlib.sha256(dl.content).hexdigest() == att1["sha256_hash"]
+
+    # Tracking-token holder can also view via X-Tracking-Token
+    tok_dl = client.get(
+        f"/api/grievances/{gid}/attachments/{att1['attachment_id']}",
+        headers={"X-Tracking-Token": trk},
+    )
+    assert tok_dl.status_code == 200
+
+    # 4. PNG with eXIf chunk strips eXIf; enforce max 3 attachments per grievance
+    ihdr_data = b"\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
+    ihdr_chunk = (len(ihdr_data)).to_bytes(4, "big") + b"IHDR" + ihdr_data + b"\x00\x00\x00\x00"
+    exif_chunk_data = b"PRIVATE_DEVICE_META"
+    exif_chunk = (len(exif_chunk_data)).to_bytes(4, "big") + b"eXIf" + exif_chunk_data + b"\x00\x00\x00\x00"
+    iend_chunk = b"\x00\x00\x00\x00IEND\xaeB`\x82"
+    fake_png = b"\x89PNG\r\n\x1a\n" + ihdr_chunk + exif_chunk + iend_chunk
+
+    up2 = client.post(
+        f"/api/grievances/{gid}/attachments",
+        data={"capture_source": "FILE_UPLOAD", "tracking_token": trk},
+        files={"file": ("evidence.png", fake_png, "image/png")},
+    )
+    assert up2.status_code == 200
+    att2 = up2.json()["attachment"]
+    dl2 = client.get(f"/api/grievances/{gid}/attachments/{att2['attachment_id']}", headers=pwd_headers)
+    assert dl2.status_code == 200
+    assert b"PRIVATE_DEVICE_META" not in dl2.content
+
+    up3 = client.post(
+        f"/api/grievances/{gid}/attachments",
+        data={"capture_source": "FILE_UPLOAD", "tracking_token": trk},
+        files={"file": ("third.jpg", fake_jpeg, "image/jpeg")},
+    )
+    assert up3.status_code == 200
+
+    up4 = client.post(
+        f"/api/grievances/{gid}/attachments",
+        data={"capture_source": "FILE_UPLOAD", "tracking_token": trk},
+        files={"file": ("fourth.jpg", fake_jpeg, "image/jpeg")},
+    )
+    assert up4.status_code == 400
+
+    # 5. Sensitive case attachment cannot be accessed by cross-department officer
+    sens = client.post(
+        "/api/grievances",
+        json={
+            "complaint_text": "Child safety concern near Nanded school.",
+            "taluka": "Nanded",
+            "category_id": "C018",
+        },
+    )
+    assert sens.status_code == 200
+    sgid = sens.json()["grievance"]["grievance_id"]
+    strk = sens.json()["tracking_token"]
+    s_up = client.post(
+        f"/api/grievances/{sgid}/attachments",
+        data={"capture_source": "LIVE_CAMERA", "tracking_token": strk},
+        files={"file": ("sens.jpg", fake_jpeg, "image/jpeg")},
+    )
+    assert s_up.status_code == 200
+    s_att_id = s_up.json()["attachment"]["attachment_id"]
+    assert client.get(f"/api/grievances/{sgid}/attachments/{s_att_id}", headers=pwd_headers).status_code == 403
+    global_headers = _officer_headers("officer", "pytest-officer-pass")
+    assert client.get(f"/api/grievances/{sgid}/attachments/{s_att_id}", headers=global_headers).status_code == 200
+
+
+
 

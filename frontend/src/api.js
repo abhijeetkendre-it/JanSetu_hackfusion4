@@ -177,6 +177,15 @@ export const api = {
   },
   getGrievanceDetail: (id, viewMode = 'public') =>
     request(`/grievances/${encodeURIComponent(id)}?view_mode=${encodeURIComponent(viewMode)}`),
+  getLiveIncidentMap: (params = {}) => {
+    const qs = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== '' && v !== false && v !== undefined && v !== null) {
+        qs.set(k, String(v));
+      }
+    });
+    return request(`/grievances/live-map?${qs.toString()}`);
+  },
   analyzeIntake: (payload) =>
     request('/agent/intake', { method: 'POST', body: JSON.stringify(payload) }),
   submitGrievance: (payload) =>
@@ -220,6 +229,63 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ rating, comment, tracking_token: trackingToken }),
     }),
+  updateGrievanceLocation: (id, payload) =>
+    request(`/grievances/${encodeURIComponent(id)}/location`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  uploadGrievanceAttachment: async (id, file, captureSource = 'FILE_UPLOAD', trackingToken = '') => {
+    const buildForm = () => {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('capture_source', captureSource);
+      if (trackingToken) fd.append('tracking_token', trackingToken);
+      return fd;
+    };
+    const send = async () => {
+      const token = getToken();
+      return fetch(`${API_BASE}/grievances/${encodeURIComponent(id)}/attachments`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: buildForm(),
+      });
+    };
+    let res = await send();
+    if (res.status === 401 && getToken() && (await tryRefreshSession())) {
+      res = await send();
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `Photo upload failed (${res.status})`);
+    }
+    return data;
+  },
+  listGrievanceAttachments: (id, trackingToken = '') =>
+    request(`/grievances/${encodeURIComponent(id)}/attachments`, {
+      headers: trackingToken ? { 'X-Tracking-Token': trackingToken } : {},
+    }),
+  fetchAttachmentBlobUrl: async (grievanceId, attachmentId, trackingToken = '') => {
+    const send = async () => {
+      const token = getToken();
+      const headers = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+      if (trackingToken) headers['X-Tracking-Token'] = trackingToken;
+      return fetch(
+        `${API_BASE}/grievances/${encodeURIComponent(grievanceId)}/attachments/${encodeURIComponent(attachmentId)}`,
+        { credentials: 'same-origin', headers }
+      );
+    };
+    let res = await send();
+    if (res.status === 401 && getToken() && (await tryRefreshSession())) {
+      res = await send();
+    }
+    if (!res.ok) {
+      throw new Error(`Could not load photo (${res.status})`);
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
   getCitizenNotifications: (limit = 60) =>
     request(`/citizen-notifications?limit=${limit}`),
   updateWorkOrderStatus: (workOrderId, status) =>

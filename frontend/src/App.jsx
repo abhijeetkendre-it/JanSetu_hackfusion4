@@ -136,26 +136,42 @@ export default function App() {
 
   const toggleTheme = () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
 
-  const loadBootstrap = async () => {
-    try {
-      const [catRes, deptRes, ovRes] = await Promise.all([
-        api.getCategories(),
-        api.getDepartments(),
-        api.getOverview(),
-      ]);
-      setCategories(catRes.categories || []);
-      setTalukas(catRes.talukas || {});
-      setDepartments(deptRes.departments || []);
-      setOverview(ovRes);
-      setApiError('');
-    } catch {
-      setApiError('Service temporarily unavailable. Please ensure the portal backend is running.');
-    }
-  };
-
   useEffect(() => {
-    loadBootstrap();
-  }, [refreshSignal]);
+    let active = true;
+    Promise.all([api.getCategories(), api.getDepartments()])
+      .then(([catRes, deptRes]) => {
+        if (!active) return;
+        setCategories(catRes.categories || []);
+        setTalukas(catRes.talukas || {});
+        setDepartments(deptRes.departments || []);
+        setApiError('');
+      })
+      .catch(() => {
+        if (active) {
+          setApiError('Service temporarily unavailable. Please ensure the portal backend is running.');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const isOfficerRole = Boolean(authUser?.is_officer);
+  useEffect(() => {
+    if (!isOfficerRole || activeTab !== 'sla') return;
+    let active = true;
+    api
+      .getOverview()
+      .then((ovRes) => {
+        if (active) setOverview(ovRes);
+      })
+      .catch(() => {
+        // ignore transient overview errors; SlaRadar displays alert status directly
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOfficerRole, activeTab, refreshSignal]);
 
   useEffect(() => {
     if (window.location.hash !== `#${activeTab}`) {
@@ -341,9 +357,16 @@ export default function App() {
 
       {/* Main Content Stage */}
       <div className="portal-stage">
+        <div className="civic-accent-bar" aria-hidden="true" />
         <header className="topbar">
           <div className="brand-text-group" onClick={() => setActiveTab('intake')}>
-            <div className="brand-title">{t('brandTitle')}</div>
+            <div className="brand-title-row">
+              <div className="brand-title">{t('brandTitle')}</div>
+              <span className="civic-jurisdiction-pill">
+                <Shield size={11} />
+                {inOfficerWorkspace ? 'District Operations' : 'Nanded District Portal'}
+              </span>
+            </div>
             <div className="brand-sub">{t('brandSub')}</div>
           </div>
 
@@ -469,6 +492,7 @@ export default function App() {
                     categories={categories}
                     talukas={talukas}
                     onSubmitted={triggerRefresh}
+                    onOpenTrack={handleOpenTrack}
                   />
                 )}
 
@@ -553,6 +577,51 @@ export default function App() {
           </Suspense>
         </main>
       </div>
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="mobile-bottom-nav" aria-label="Mobile Navigation">
+        {MAIN_TABS.map((item) => {
+          const Icon = item.icon;
+          const shortLabel =
+            item.id === 'intake'
+              ? 'Submit'
+              : item.id === 'public'
+              ? 'Track'
+              : item.id === 'history'
+              ? 'History'
+              : 'Settings';
+          return (
+            <button
+              key={`mob-${item.id}`}
+              type="button"
+              className={`mobile-nav-item ${activeTab === item.id ? 'active' : ''}`}
+              onClick={() => setActiveTab(item.id)}
+            >
+              <Icon size={18} />
+              <span>{shortLabel}</span>
+            </button>
+          );
+        })}
+        {isOfficer ? (
+          <button
+            type="button"
+            className={`mobile-nav-item ${inOfficerWorkspace ? 'active' : ''}`}
+            onClick={() => setActiveTab('officer')}
+          >
+            <Shield size={18} />
+            <span>Officer</span>
+          </button>
+        ) : !isSignedIn ? (
+          <button
+            type="button"
+            className={`mobile-nav-item ${activeTab === 'auth' ? 'active' : ''}`}
+            onClick={() => setActiveTab('auth')}
+          >
+            <LogIn size={18} />
+            <span>Sign In</span>
+          </button>
+        ) : null}
+      </nav>
     </div>
   );
 }

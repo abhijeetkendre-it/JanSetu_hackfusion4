@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  Camera,
   CheckCircle2,
   ClipboardCheck,
   Eye,
   Filter,
   KeyRound,
+  Layers,
   Lock,
+  MapPin,
   Search,
   ShieldAlert,
   UserCheck,
@@ -14,6 +17,9 @@ import {
 } from 'lucide-react';
 import { api } from '../api.js';
 import EvidencePanel from './EvidencePanel.jsx';
+import LiveIncidentMap from './LiveIncidentMap.jsx';
+import { LocationPreviewCard } from './LocationWidget.jsx';
+import { EvidenceGallery } from './PhotoAttachmentWidget.jsx';
 
 export default function OfficerConsole({ authUser, prefs = {}, categories, departments, talukas, refreshSignal, onMutated }) {
   const PAGE_SIZE = 60;
@@ -29,8 +35,10 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
     department_id: '',
     human_review_only: prefs.defaultTriageFilter === 'human_review',
     sensitive_only: prefs.defaultTriageFilter === 'sensitive',
+    location_only: false,
     search: '',
   }));
+  const [searchInput, setSearchInput] = useState('');
 
   const [selectedId, setSelectedId] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -38,6 +46,7 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
 
   const [assignDeptId, setAssignDeptId] = useState('');
   const [resolutionNote, setResolutionNote] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
   const [actionMessage, setActionMessage] = useState('');
   const [actionError, setActionError] = useState('');
 
@@ -45,6 +54,11 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
   const [revealedOriginal, setRevealedOriginal] = useState(null);
   const [piiRequests, setPiiRequests] = useState([]);
   const [adminNotes, setAdminNotes] = useState({});
+  const [showLiveMap, setShowLiveMap] = useState(false);
+  const [mapPins, setMapPins] = useState([]);
+  const [mapLoading, setMapLoading] = useState(false);
+  const [mapIncludeResolved, setMapIncludeResolved] = useState(false);
+  const [mapPriority, setMapPriority] = useState('');
   const isAdmin = authUser?.role === 'ADMIN';
 
   const loadQueue = async () => {
@@ -82,10 +96,43 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
     }
   };
 
+  const loadLiveMap = async () => {
+    setMapLoading(true);
+    try {
+      const res = await api.getLiveIncidentMap({
+        include_resolved: mapIncludeResolved,
+        priority: mapPriority,
+        taluka: filters.taluka,
+        department_id: filters.department_id,
+      });
+      setMapPins(res.pins || []);
+    } catch {
+      // ignore non-fatal map load errors
+    } finally {
+      setMapLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (searchInput === filters.search) return;
+    const timer = setTimeout(() => {
+      setPage(0);
+      setFilters((f) => ({ ...f, search: searchInput }));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput, filters.search]);
+
   useEffect(() => {
     loadQueue();
+  }, [filters, page]);
+
+  useEffect(() => {
     loadPiiRequests();
-  }, [filters, page, refreshSignal, isAdmin]);
+  }, [isAdmin]);
+
+  useEffect(() => {
+    loadLiveMap();
+  }, [mapIncludeResolved, mapPriority, filters.taluka, filters.department_id]);
 
   const updateFilter = (patch) => {
     setPage(0);
@@ -113,30 +160,37 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
 
   useEffect(() => {
     if (selectedId) loadDetail(selectedId);
-  }, [selectedId, refreshSignal]);
+  }, [selectedId]);
 
   const handleReassign = async () => {
-    if (!detail) return;
+    if (!detail || actionBusy) return;
     setActionError('');
     setActionMessage('');
+    setActionBusy(true);
     try {
       const res = await api.assignGrievance(detail.grievance.grievance_id, {
         department_id: assignDeptId,
         reason: 'Reviewed and routed by Grievance Officer Console',
       });
       setActionMessage(`Reassigned to ${res.grievance.department_name} & notified department (${res.notification.notification_id}).`);
-      await loadDetail(detail.grievance.grievance_id);
-      await loadQueue();
+      await Promise.all([
+        loadDetail(detail.grievance.grievance_id),
+        loadQueue(),
+        loadLiveMap(),
+      ]);
       if (onMutated) onMutated();
     } catch (err) {
       setActionError(err.message);
+    } finally {
+      setActionBusy(false);
     }
   };
 
   const handleWorkOrderStatus = async (workOrderId, newStatus) => {
-    if (!detail) return;
+    if (!detail || actionBusy) return;
     setActionError('');
     setActionMessage('');
+    setActionBusy(true);
     try {
       const res = await api.updateWorkOrderStatus(workOrderId, newStatus);
       setActionMessage(`Work order ${res.work_order.work_order_id} marked ${res.work_order.status}.`);
@@ -144,31 +198,40 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
       if (onMutated) onMutated();
     } catch (err) {
       setActionError(err.message);
+    } finally {
+      setActionBusy(false);
     }
   };
 
   const handleStatusUpdate = async (newStatus) => {
-    if (!detail) return;
+    if (!detail || actionBusy) return;
     setActionError('');
     setActionMessage('');
+    setActionBusy(true);
     try {
       const res = await api.updateStatus(detail.grievance.grievance_id, {
         status: newStatus,
         resolution_text: resolutionNote,
       });
       setActionMessage(`Status updated to ${res.grievance.status}.`);
-      await loadDetail(detail.grievance.grievance_id);
-      await loadQueue();
+      await Promise.all([
+        loadDetail(detail.grievance.grievance_id),
+        loadQueue(),
+        loadLiveMap(),
+      ]);
       if (onMutated) onMutated();
     } catch (err) {
       setActionError(err.message);
+    } finally {
+      setActionBusy(false);
     }
   };
 
   const handleCreateWorkOrder = async () => {
-    if (!detail) return;
+    if (!detail || actionBusy) return;
     setActionError('');
     setActionMessage('');
+    setActionBusy(true);
     try {
       const res = await api.createWorkOrder({
         grievance_id: detail.grievance.grievance_id,
@@ -179,6 +242,8 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
       if (onMutated) onMutated();
     } catch (err) {
       setActionError(err.message);
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -249,6 +314,9 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
   };
 
   const g = detail?.grievance;
+  const isSubmitted = g?.status === 'Submitted';
+  const isClosed = g?.status === 'Closed';
+  const isFinalized = g?.status === 'Resolved' || isClosed;
   const pendingPiiRequests = piiRequests.filter((r) => r.status === 'PENDING');
 
   return (
@@ -319,6 +387,9 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
                         {rq.status === 'PENDING' ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                             <input
+                              id={`admin-pii-note-${rq.request_id}`}
+                              name="admin_note"
+                              aria-label={`Admin note for ${rq.request_id}`}
                               className="input"
                               style={{ padding: '5px 8px', fontSize: 11.5 }}
                               placeholder="Optional admin note..."
@@ -361,46 +432,123 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
         </div>
       )}
 
-      <div className="grid-2" style={{ gridTemplateColumns: '1.15fr 0.85fr' }}>
+      {/* Live Incident Map Toggle Bar */}
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 10,
+          flexWrap: 'wrap',
+          padding: '10px 14px',
+          borderRadius: 12,
+          background: 'var(--bg-card)',
+          border: '1px solid var(--border)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 13, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <MapPin size={16} color="var(--accent-cyan)" />
+            District Live Location Radar
+          </span>
+          <span className="badge badge-cyan">{mapPins.length} GPS Pin{mapPins.length === 1 ? '' : 's'}</span>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+            Plot all active citizen-shared GPS pins together or inspect per-case Google Maps &amp; directions below.
+          </span>
+        </div>
+        <button
+          type="button"
+          className={`btn ${showLiveMap ? 'btn-primary' : ''}`}
+          onClick={() => setShowLiveMap((v) => !v)}
+        >
+          <Layers size={15} />
+          <span>{showLiveMap ? 'Hide Live Incident Map' : `Live Incident Map (${mapPins.length})`}</span>
+        </button>
+      </div>
+
+      {showLiveMap && (
+        <LiveIncidentMap
+          pins={mapPins}
+          loading={mapLoading}
+          selectedId={selectedId}
+          includeResolved={mapIncludeResolved}
+          priorityFilter={mapPriority}
+          onToggleIncludeResolved={setMapIncludeResolved}
+          onPriorityFilterChange={setMapPriority}
+          onSelectGrievance={(gid) => setSelectedId(gid)}
+          onRefresh={loadLiveMap}
+        />
+      )}
+
+      <div className="grid-2-wide">
       {/* Left: Queue & Filters */}
       <div className="card">
         <div className="card-header">
           <h3 className="card-title">
             <Filter size={17} color="var(--accent-blue)" />
-            Grievance Triage & Human-Review Queue ({total})
+            Grievance Triage &amp; Human-Review Queue ({total})
           </h3>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <label
+              htmlFor="triage-human-review-only"
+              className={`filter-chip ${filters.human_review_only ? 'active' : ''}`}
+            >
               <input
+                id="triage-human-review-only"
+                name="human_review_only"
                 type="checkbox"
                 checked={filters.human_review_only}
                 onChange={(e) => updateFilter({ human_review_only: e.target.checked })}
               />
               Pending Human Review
             </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer' }}>
+            <label
+              htmlFor="triage-sensitive-only"
+              className={`filter-chip ${filters.sensitive_only ? 'active' : ''}`}
+            >
               <input
+                id="triage-sensitive-only"
+                name="sensitive_only"
                 type="checkbox"
                 checked={filters.sensitive_only}
                 onChange={(e) => updateFilter({ sensitive_only: e.target.checked })}
               />
               Sensitive Only
             </label>
+            <label
+              htmlFor="triage-location-only"
+              className={`filter-chip ${filters.location_only ? 'active' : ''}`}
+            >
+              <input
+                id="triage-location-only"
+                name="location_only"
+                type="checkbox"
+                checked={filters.location_only}
+                onChange={(e) => updateFilter({ location_only: e.target.checked })}
+              />
+              Exact GPS Only
+            </label>
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr 1fr 1fr', gap: 8, marginBottom: 12 }}>
+        <div className="grid-5-filters" style={{ marginBottom: 12 }}>
           <div style={{ position: 'relative' }}>
             <Search size={14} style={{ position: 'absolute', left: 10, top: 11, color: 'var(--text-dim)' }} />
             <input
+              id="triage-search"
+              name="search"
+              aria-label="Search grievances by ID, text, or locality"
               className="input"
               style={{ paddingLeft: 30 }}
               placeholder="Search ID, text, locality..."
-              value={filters.search}
-              onChange={(e) => updateFilter({ search: e.target.value })}
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
             />
           </div>
           <select
+            id="triage-status-filter"
+            name="status_filter"
+            aria-label="Filter by status"
             className="select"
             value={filters.status}
             onChange={(e) => updateFilter({ status: e.target.value })}
@@ -412,6 +560,9 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
             <option value="Closed">Closed</option>
           </select>
           <select
+            id="triage-taluka-filter"
+            name="taluka_filter"
+            aria-label="Filter by taluka"
             className="select"
             value={filters.taluka}
             onChange={(e) => updateFilter({ taluka: e.target.value })}
@@ -424,6 +575,9 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
             ))}
           </select>
           <select
+            id="triage-category-filter"
+            name="category_filter"
+            aria-label="Filter by category"
             className="select"
             value={filters.category_id}
             onChange={(e) => updateFilter({ category_id: e.target.value })}
@@ -436,6 +590,9 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
             ))}
           </select>
           <select
+            id="triage-department-filter"
+            name="department_filter"
+            aria-label="Filter by department"
             className="select"
             value={filters.department_id}
             onChange={(e) => updateFilter({ department_id: e.target.value })}
@@ -478,10 +635,8 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
                   <tr
                     key={row.grievance_id}
                     onClick={() => setSelectedId(row.grievance_id)}
-                    style={{
-                      cursor: 'pointer',
-                      background: selectedId === row.grievance_id ? 'var(--primary-soft)' : undefined,
-                    }}
+                    className={selectedId === row.grievance_id ? 'triage-row-selected' : ''}
+                    style={{ cursor: 'pointer' }}
                   >
                     <td>
                       <div className="mono" style={{ fontWeight: 700 }}>{row.grievance_id}</div>
@@ -505,10 +660,20 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
                           Linked cluster: {row.related_grievance_ids.join(', ')}
                         </div>
                       )}
+                      {row.attachment_count > 0 && (
+                        <span className="badge badge-medium" style={{ marginTop: 4, fontSize: 10 }}>
+                          <Camera size={10} /> {row.attachment_count} Photo{row.attachment_count === 1 ? '' : 's'}
+                        </span>
+                      )}
                     </td>
                     <td style={{ fontSize: 12 }}>
                       <div>{row.broad_location_taluka}</div>
                       <div style={{ color: 'var(--text-dim)' }}>{row.broad_location_locality}</div>
+                      {(row.has_exact_location || (row.location_lat != null && row.location_lng != null)) && (
+                        <span className="badge badge-cyan" style={{ marginTop: 3, fontSize: 10 }}>
+                          <MapPin size={10} /> Exact Pin
+                        </span>
+                      )}
                     </td>
                     <td>
                       <span className={`badge ${priorityBadge(row.priority)}`}>{row.priority}</span>
@@ -576,8 +741,8 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
         </div>
 
         {detailLoading || !g ? (
-          <div style={{ color: 'var(--text-muted)', padding: 24 }}>
-            Select a grievance from the queue to inspect policy gates, RAG precedents, and dispatch actions.
+          <div className="empty-state">
+            Select a grievance from the queue to inspect policy gates, similar precedents, and dispatch actions.
           </div>
         ) : (
           <div>
@@ -606,59 +771,102 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
               </div>
             )}
 
-            <div
-              style={{
-                background: 'var(--bg-elev)',
-                border: '1px solid var(--border)',
-                borderRadius: 10,
-                padding: 12,
-                marginBottom: 12,
-                fontSize: 13,
-              }}
-            >
-              <div style={{ fontWeight: 600, marginBottom: 4 }}>
+            <div className="surface-box" style={{ marginBottom: 12, fontSize: 13 }}>
+              <div style={{ fontWeight: 700, marginBottom: 6 }}>
                 {g.category} → {g.subcategory}
               </div>
-              <div style={{ color: 'var(--text-muted)', lineHeight: 1.5, marginBottom: 8 }}>{g.complaint_text}</div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, fontSize: 12 }}>
-                <div>
-                  <strong>Taluka/Locality:</strong> {g.broad_location_taluka} / {g.broad_location_locality}
+              <div style={{ color: 'var(--text-muted)', lineHeight: 1.55, marginBottom: 10 }}>{g.complaint_text}</div>
+              <div className="kv-grid" style={{ background: 'var(--bg-card)' }}>
+                <div className="kv-item">
+                  <span className="kv-label">Taluka / Locality</span>
+                  <span className="kv-value">{g.broad_location_taluka} / {g.broad_location_locality}</span>
                 </div>
-                <div>
-                  <strong>Language:</strong> {g.detected_language}
+                <div className="kv-item">
+                  <span className="kv-label">Language</span>
+                  <span className="kv-value">{g.detected_language}</span>
                 </div>
-                <div>
-                  <strong>SLA Due:</strong> {g.sla_info?.due_date} ({g.sla_info?.sla_state})
+                <div className="kv-item">
+                  <span className="kv-label">SLA Due Date</span>
+                  <span className="kv-value">
+                    <span className="mono">{g.sla_info?.due_date}</span> ({g.sla_info?.sla_state})
+                  </span>
                 </div>
-                <div>
-                  <strong>Delay Risk:</strong> {Math.round((g.sla_info?.delay_risk_score || 0) * 100)}%
+                <div className="kv-item">
+                  <span className="kv-label">Delay Risk</span>
+                  <span className="kv-value mono">{Math.round((g.sla_info?.delay_risk_score || 0) * 100)}%</span>
                 </div>
-                <div>
-                  <strong>Resolution Actor:</strong> {g.resolution_actor}
+                <div className="kv-item">
+                  <span className="kv-label">Resolution Actor</span>
+                  <span className="kv-value">{g.resolution_actor}</span>
                 </div>
-                <div>
-                  <strong>Origin:</strong> {g.data_origin}
+                <div className="kv-item">
+                  <span className="kv-label">Origin</span>
+                  <span className="kv-value">{g.data_origin}</span>
                 </div>
                 {(g.citizen_name || g.citizen_mobile || g.citizen_email) && (
                   <>
-                    <div>
-                      <strong>Citizen Name:</strong> {g.citizen_name || '—'}
+                    <div className="kv-item">
+                      <span className="kv-label">Citizen Name</span>
+                      <span className="kv-value">{g.citizen_name || '—'}</span>
                     </div>
-                    <div>
-                      <strong>Citizen Mobile:</strong> <span className="mono">{g.citizen_mobile || '—'}</span>{' '}
-                      {g.hide_personal_details && (
-                        <span className="badge badge-purple" style={{ fontSize: 10 }}>Hidden</span>
-                      )}
+                    <div className="kv-item">
+                      <span className="kv-label">Citizen Mobile</span>
+                      <span className="kv-value">
+                        <span className="mono">{g.citizen_mobile || '—'}</span>{' '}
+                        {g.hide_personal_details && (
+                          <span className="badge badge-purple" style={{ fontSize: 10 }}>Hidden</span>
+                        )}
+                      </span>
                     </div>
                     {g.citizen_email && (
-                      <div style={{ gridColumn: '1 / -1' }}>
-                        <strong>Citizen Email:</strong> <span className="mono">{g.citizen_email}</span>
+                      <div className="kv-item" style={{ gridColumn: '1 / -1' }}>
+                        <span className="kv-label">Citizen Email</span>
+                        <span className="kv-value mono">{g.citizen_email}</span>
                       </div>
                     )}
                   </>
                 )}
               </div>
             </div>
+
+            {g.location_lat != null && g.location_lng != null ? (
+              <div style={{ marginBottom: 12 }}>
+                <LocationPreviewCard
+                  lat={g.location_lat}
+                  lng={g.location_lng}
+                  accuracyM={g.location_accuracy_m}
+                  label={g.location_label}
+                  capturedAt={g.location_captured_at}
+                  source={g.location_source}
+                  title="Exact Citizen-Shared Incident Location"
+                />
+              </div>
+            ) : (
+              g.has_exact_location && (
+                <div
+                  style={{
+                    background: 'var(--bg-elev)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 10,
+                    padding: '9px 12px',
+                    marginBottom: 12,
+                    fontSize: 12,
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  <MapPin size={13} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                  Exact incident GPS coordinates are restricted to the assigned department officer or Admin.
+                </div>
+              )
+            )}
+
+            {detail.attachments?.length > 0 && (
+              <EvidenceGallery
+                grievanceId={g.grievance_id}
+                attachments={detail.attachments}
+                title="Citizen Evidence Photos"
+              />
+            )}
 
             {/* Protected PII Vault & Admin Permission Flow */}
             {detail.has_pii_vault && (
@@ -729,6 +937,9 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
                     )}
                     <div style={{ display: 'flex', gap: 8 }}>
                       <input
+                        id="triage-pii-reason"
+                        name="pii_reason"
+                        aria-label="Justification for Admin to unlock full original message"
                         className="input"
                         style={{ padding: '6px 9px', fontSize: 12 }}
                         placeholder="Justification for Admin to unlock full original message..."
@@ -751,21 +962,40 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
 
             {/* Department Reassignment & Work Order */}
             <div style={{ marginBottom: 14 }}>
-              <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+              <label htmlFor="triage-assign-dept" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
                 Assigned Department ({g.department_name})
               </label>
               <div style={{ display: 'flex', gap: 8 }}>
-                <select className="select" value={assignDeptId} onChange={(e) => setAssignDeptId(e.target.value)}>
+                <select
+                  id="triage-assign-dept"
+                  name="department_id"
+                  className="select"
+                  value={assignDeptId}
+                  onChange={(e) => setAssignDeptId(e.target.value)}
+                  disabled={isFinalized || actionBusy}
+                >
                   {departments.map((d) => (
                     <option key={d.department_id} value={d.department_id}>
                       {d.department_id} — {d.department_name}
                     </option>
                   ))}
                 </select>
-                <button type="button" className="btn" onClick={handleReassign}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={handleReassign}
+                  disabled={isFinalized || actionBusy}
+                  title={isFinalized ? `Cannot reassign a ${g.status} grievance` : 'Reassign to selected department'}
+                >
                   Reassign
                 </button>
-                <button type="button" className="btn" onClick={handleCreateWorkOrder}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={handleCreateWorkOrder}
+                  disabled={isFinalized || actionBusy}
+                  title={isFinalized ? `Cannot create work order for a ${g.status} grievance` : 'Create new field work order'}
+                >
                   <Wrench size={14} /> Work Order
                 </button>
               </div>
@@ -773,24 +1003,45 @@ export default function OfficerConsole({ authUser, prefs = {}, categories, depar
 
             {/* Officer Resolution Controls */}
             <div style={{ marginBottom: 14 }}>
-              <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+              <label htmlFor="triage-resolution-note" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
                 Officer Review / Resolution Notes
               </label>
               <textarea
+                id="triage-resolution-note"
+                name="resolution_text"
                 className="textarea"
                 style={{ minHeight: 68 }}
                 placeholder="Enter verification notes or resolution summary..."
                 value={resolutionNote}
                 onChange={(e) => setResolutionNote(e.target.value)}
+                disabled={isClosed}
               />
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
-                <button type="button" className="btn" onClick={() => handleStatusUpdate('In Progress')}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => handleStatusUpdate('In Progress')}
+                  disabled={!isSubmitted || actionBusy}
+                  title={!isSubmitted ? `Only Submitted cases can move to In Progress (current: ${g.status})` : 'Mark grievance In Progress'}
+                >
                   Mark In Progress
                 </button>
-                <button type="button" className="btn btn-success" onClick={() => handleStatusUpdate('Resolved')}>
+                <button
+                  type="button"
+                  className="btn btn-success"
+                  onClick={() => handleStatusUpdate('Resolved')}
+                  disabled={isFinalized || actionBusy}
+                  title={isFinalized ? `Grievance is already ${g.status}` : 'Mark grievance Resolved'}
+                >
                   <ClipboardCheck size={15} /> Mark Resolved
                 </button>
-                <button type="button" className="btn btn-primary" onClick={() => handleStatusUpdate('Closed')}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => handleStatusUpdate('Closed')}
+                  disabled={isClosed || actionBusy}
+                  title={isClosed ? 'Grievance is already Closed' : 'Close grievance case'}
+                >
                   Close Case
                 </button>
               </div>

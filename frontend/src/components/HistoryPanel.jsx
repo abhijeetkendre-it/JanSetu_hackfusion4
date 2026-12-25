@@ -30,20 +30,9 @@ export default function HistoryPanel({ authUser, refreshSignal, onOpenTrack, onO
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {ids.map((gid) => (
-            <div
-              key={gid}
-              style={{
-                padding: '10px 12px',
-                borderRadius: 10,
-                background: 'var(--bg-elev)',
-                border: '1px solid var(--border)',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
+            <div key={gid} className="case-list-item">
               <span className="mono" style={{ fontWeight: 700 }}>
-                <FileText size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                <FileText size={14} style={{ verticalAlign: 'middle', marginRight: 6, color: 'var(--accent-blue)' }} />
                 {gid}
               </span>
               <button type="button" className="btn" onClick={() => onOpenTrack && onOpenTrack(gid)}>
@@ -87,7 +76,7 @@ export default function HistoryPanel({ authUser, refreshSignal, onOpenTrack, onO
               <Clock size={18} color="var(--accent-blue)" />
               {t('historyTitle')}
             </h3>
-            <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 4 }}>
+            <div className="card-subtitle">
               {t('historySubtitle')}
             </div>
           </div>
@@ -100,33 +89,27 @@ export default function HistoryPanel({ authUser, refreshSignal, onOpenTrack, onO
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               {rows.length === 0 ? (
-                <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                  No grievances submitted under {authUser.email} yet.
+                <div className="empty-state">
+                  No grievances submitted under <strong>{authUser.email}</strong> yet.
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {rows.map((g) => (
-                    <div
-                      key={g.grievance_id}
-                      style={{
-                        padding: '12px 14px',
-                        borderRadius: 12,
-                        background: 'var(--bg-elev)',
-                        border: '1px solid var(--border)',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 12,
-                        flexWrap: 'wrap',
-                      }}
-                    >
+                  {rows.map((g) => {
+                    const statusClass =
+                      g.status === 'Resolved' || g.status === 'Closed'
+                        ? 'badge-green'
+                        : g.status === 'In Progress'
+                        ? 'badge-cyan'
+                        : 'badge-medium';
+                    return (
+                    <div key={g.grievance_id} className="case-list-item">
                       <div style={{ flex: 1, minWidth: 220 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
                           <strong className="mono">{g.grievance_id}</strong>
-                          <span className="badge badge-medium">{g.status}</span>
+                          <span className={`badge ${statusClass}`}>{g.status}</span>
                           <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>{g.submission_date}</span>
                         </div>
-                        <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 3 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 3 }}>
                           {g.category} — {g.subcategory}
                         </div>
                         <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
@@ -141,7 +124,8 @@ export default function HistoryPanel({ authUser, refreshSignal, onOpenTrack, onO
                         {t('trackBtn')} <ArrowRight size={14} />
                       </button>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 

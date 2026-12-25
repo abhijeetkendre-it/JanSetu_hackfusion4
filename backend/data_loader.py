@@ -32,6 +32,7 @@ ALL_TABLES = [
     "grievance_pii_vault",
     "pii_access_requests",
     "citizen_notifications",
+    "grievance_attachments",
 ]
 
 ALLOWED_GRIEVANCE_UPDATE_COLUMNS: Set[str] = {
@@ -67,6 +68,12 @@ ALLOWED_GRIEVANCE_UPDATE_COLUMNS: Set[str] = {
     "tracking_token_hash",
     "citizen_user_id",
     "citizen_email_hash",
+    "location_lat",
+    "location_lng",
+    "location_accuracy_m",
+    "location_label",
+    "location_captured_at",
+    "location_source",
 }
 
 
@@ -397,9 +404,11 @@ class RuntimeStore:
                 lock_acquired = bool(row and row[0] == 1)
             self._init_mysql_schema()
             self._seed_catalog_tables()
-            count_row = self._fetchone("SELECT COUNT(*) AS cnt FROM grievances")
-            if (count_row or {}).get("cnt", 0) == 0:
-                self._seed_initial_data()
+            seed_mock = os.environ.get("SEED_MOCK_HISTORY", "true").strip().lower() in {"1", "true", "yes"}
+            if seed_mock:
+                count_row = self._fetchone("SELECT COUNT(*) AS cnt FROM grievances")
+                if (count_row or {}).get("cnt", 0) == 0:
+                    self._seed_initial_data()
             self._sync_sequences()
         finally:
             if lock_acquired:
@@ -470,6 +479,12 @@ class RuntimeStore:
             ("tracking_token_hash", "ALTER TABLE grievances ADD COLUMN tracking_token_hash VARCHAR(64) NOT NULL DEFAULT '' AFTER hide_personal_details"),
             ("citizen_user_id", "ALTER TABLE grievances ADD COLUMN citizen_user_id VARCHAR(32) NOT NULL DEFAULT '' AFTER tracking_token_hash"),
             ("citizen_email_hash", "ALTER TABLE grievances ADD COLUMN citizen_email_hash VARCHAR(64) NOT NULL DEFAULT '' AFTER citizen_user_id"),
+            ("location_lat", "ALTER TABLE grievances ADD COLUMN location_lat DOUBLE NULL DEFAULT NULL AFTER citizen_email_hash"),
+            ("location_lng", "ALTER TABLE grievances ADD COLUMN location_lng DOUBLE NULL DEFAULT NULL AFTER location_lat"),
+            ("location_accuracy_m", "ALTER TABLE grievances ADD COLUMN location_accuracy_m DOUBLE NULL DEFAULT NULL AFTER location_lng"),
+            ("location_label", "ALTER TABLE grievances ADD COLUMN location_label VARCHAR(255) NOT NULL DEFAULT '' AFTER location_accuracy_m"),
+            ("location_captured_at", "ALTER TABLE grievances ADD COLUMN location_captured_at VARCHAR(48) NOT NULL DEFAULT '' AFTER location_label"),
+            ("location_source", "ALTER TABLE grievances ADD COLUMN location_source VARCHAR(32) NOT NULL DEFAULT '' AFTER location_captured_at"),
         ]
         for col_name, alter_sql in migrations:
             if col_name not in existing:
@@ -573,8 +588,9 @@ class RuntimeStore:
 
     def _sync_sequences(self) -> None:
         """Initialize id_sequences rows atomically from current max IDs without overwriting higher counters."""
+        seed_mock = os.environ.get("SEED_MOCK_HISTORY", "true").strip().lower() in {"1", "true", "yes"}
         targets = {
-            "grievances": self._max_numeric_suffix("grievances", "grievance_id", 800),
+            "grievances": self._max_numeric_suffix("grievances", "grievance_id", 800 if seed_mock else 0),
             "work_orders": self._max_numeric_suffix("work_orders", "work_order_id", 0),
             "notifications": self._max_numeric_suffix("notifications", "notification_id", 0),
             "citizen_notifications": self._max_numeric_suffix("citizen_notifications", "notification_id", 0),
@@ -753,6 +769,7 @@ class RuntimeStore:
             d["related_grievance_ids"] = []
         dept = self.catalog.department_by_id.get(d["department_id"], {})
         d["department_name"] = dept.get("department_name", d["department_id"])
+        d["has_exact_location"] = d.get("location_lat") is not None and d.get("location_lng") is not None
         return d
 
     @staticmethod
@@ -808,6 +825,7 @@ class RuntimeStore:
         allowed_departments: Optional[Sequence[str]] = None,
         sensitive_only: bool = False,
         human_review_only: bool = False,
+        location_only: bool = False,
         search: str = "",
         public_mode: bool = False,
         limit: int = 60,
@@ -841,6 +859,8 @@ class RuntimeStore:
             clauses.append("`sensitive` = 1")
         if human_review_only:
             clauses.append("human_review_required = 1")
+        if location_only:
+            clauses.append("location_lat IS NOT NULL AND location_lng IS NOT NULL")
 
         q = search.strip()
         if q:
@@ -868,6 +888,66 @@ class RuntimeStore:
             [*params, int(limit), int(offset)],
         )
         return total, [self._row_to_dict(r) for r in rows]
+
+    def list_grievances_with_location(
+        self,
+        allowed_departments: Optional[Sequence[str]] = None,
+        include_resolved: bool = False,
+        taluka: str = "",
+        department_id: str = "",
+        priority: str = "",
+        limit: int = 300,
+    ) -> List[Dict[str, Any]]:
+        """Fetch grievances that have exact GPS/pin coordinates, scoped by department RBAC."""
+        deny_all, dept_sql, dept_params = self._dept_scope_clause(allowed_departments)
+        if deny_all:
+            return []
+
+        clauses: List[str] = ["location_lat IS NOT NULL", "location_lng IS NOT NULL"]
+        params: List[Any] = []
+        if dept_sql:
+            clauses.append(dept_sql)
+            params.extend(dept_params)
+        if not include_resolved:
+            clauses.append("status IN ('Submitted', 'In Progress')")
+        if taluka:
+            clauses.append("LOWER(broad_location_taluka) = LOWER(%s)")
+            params.append(taluka)
+        if department_id:
+            clauses.append("department_id = %s")
+            params.append(department_id)
+        if priority:
+            clauses.append("priority = %s")
+            params.append(priority)
+
+        where_sql = f"WHERE {' AND '.join(clauses)}"
+        rows = self._fetchall(
+            f"""
+            SELECT grievance_id, complaint_text, category_id, category, subcategory,
+                   department_id, broad_location_taluka, broad_location_locality,
+                   submission_date, status, priority, sla_days, `sensitive`, identity_hiding,
+                   human_review_required, location_lat, location_lng, location_accuracy_m,
+                   location_label, location_captured_at, location_source
+            FROM grievances {where_sql}
+            ORDER BY
+                FIELD(priority, 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW'),
+                submission_date DESC,
+                grievance_id DESC
+            LIMIT %s
+            """,
+            [*params, int(limit)],
+        )
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            d["sensitive"] = bool(d.get("sensitive"))
+            d["identity_hiding"] = bool(d.get("identity_hiding"))
+            d["human_review_required"] = bool(d.get("human_review_required"))
+            dept = self.catalog.department_by_id.get(d["department_id"], {})
+            d["department_name"] = dept.get("department_name", d["department_id"])
+            d["has_exact_location"] = True
+            out.append(d)
+        return out
 
     def get_analytics_aggregates(self) -> Dict[str, Any]:
         """Compute overview counts via a single SQL aggregate query instead of loading all rows."""
@@ -899,6 +979,19 @@ class RuntimeStore:
         row = self._fetchone("SELECT * FROM grievances WHERE grievance_id = %s", (grievance_id,))
         return self._row_to_dict(row) if row else None
 
+    def is_grievance_owned_by_citizen(self, grievance_id: str, citizen_id: str, citizen_email: str = "") -> bool:
+        """Return True if the grievance belongs to the given citizen account."""
+        row = self._fetchone(
+            "SELECT citizen_user_id, citizen_email_hash FROM grievances WHERE grievance_id = %s",
+            (grievance_id,),
+        )
+        if not row:
+            return False
+        if citizen_id and row.get("citizen_user_id") == citizen_id:
+            return True
+        email_hash = hash_citizen_email(citizen_email)
+        return bool(email_hash and row.get("citizen_email_hash") == email_hash)
+
     def verify_tracking_token(self, grievance_id: str, token: str) -> Tuple[bool, bool]:
         """Return (has_token_configured, matches) for citizen receipt verification."""
         row = self._fetchone(
@@ -922,7 +1015,15 @@ class RuntimeStore:
     def next_seq_id(self, table: str, id_col: str, prefix: str) -> str:
         seq_key = (
             table
-            if table in {"work_orders", "notifications", "citizen_notifications", "audit_logs", "grievances", "pii_access_requests"}
+            if table in {
+                "work_orders",
+                "notifications",
+                "citizen_notifications",
+                "audit_logs",
+                "grievances",
+                "pii_access_requests",
+                "grievance_attachments",
+            }
             else f"{table}_{id_col}"
         )
         return self._next_atomic_id(seq_key, prefix)
@@ -939,8 +1040,11 @@ class RuntimeStore:
                 ai_auto_closed, human_review_required, human_review_status,
                 confidence, related_grievance_ids, pii_redacted_summary,
                 citizen_name, citizen_mobile, citizen_email, hide_personal_details,
-                tracking_token_hash, citizen_user_id, citizen_email_hash, data_origin, created_at
-            ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                tracking_token_hash, citizen_user_id, citizen_email_hash,
+                location_lat, location_lng, location_accuracy_m,
+                location_label, location_captured_at, location_source,
+                data_origin, created_at
+            ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             """,
             (
                 record["grievance_id"],
@@ -977,6 +1081,12 @@ class RuntimeStore:
                 record.get("tracking_token_hash", ""),
                 record.get("citizen_user_id", ""),
                 record.get("citizen_email_hash", "") or hash_citizen_email(record.get("citizen_email", "")),
+                record.get("location_lat"),
+                record.get("location_lng"),
+                record.get("location_accuracy_m"),
+                record.get("location_label", ""),
+                record.get("location_captured_at", ""),
+                record.get("location_source", ""),
                 record.get("data_origin", "LIVE_DEMO_SUBMISSION"),
                 record.get("created_at", datetime.now(timezone.utc).isoformat()),
             ),
@@ -1944,3 +2054,92 @@ class RuntimeStore:
             tuple(params),
         )
         return [self._row_to_dict(r) for r in rows]
+
+    def count_attachments_by_grievance_ids(self, grievance_ids: Sequence[str]) -> Dict[str, int]:
+        """Return {grievance_id: count} for a batch of grievance IDs."""
+        clean_ids = [gid for gid in grievance_ids if gid]
+        if not clean_ids:
+            return {}
+        placeholders = ", ".join(["%s"] * len(clean_ids))
+        rows = self._fetchall(
+            f"""
+            SELECT grievance_id, COUNT(*) AS cnt
+            FROM grievance_attachments
+            WHERE grievance_id IN ({placeholders})
+            GROUP BY grievance_id
+            """,
+            tuple(clean_ids),
+        )
+        return {str(r["grievance_id"]): int(r["cnt"] or 0) for r in rows}
+
+    def list_attachments_meta(self, grievance_id: str) -> List[Dict[str, Any]]:
+        """List attachment metadata (excluding image_blob) for a grievance."""
+        return self._fetchall(
+            """
+            SELECT attachment_id, grievance_id, file_name, mime_type, file_size,
+                   capture_source, sha256_hash, created_at
+            FROM grievance_attachments
+            WHERE grievance_id = %s
+            ORDER BY created_at ASC, attachment_id ASC
+            """,
+            (grievance_id,),
+        )
+
+    def create_attachment(
+        self,
+        grievance_id: str,
+        file_name: str,
+        mime_type: str,
+        image_bytes: bytes,
+        capture_source: str,
+        sha256_hash: str,
+    ) -> Dict[str, Any]:
+        """Persist a validated, EXIF-stripped evidence image in MySQL LONGBLOB."""
+        att_id = self.next_seq_id("grievance_attachments", "attachment_id", "ATT")
+        created_at = datetime.now(timezone.utc).isoformat()
+        self._execute(
+            """
+            INSERT INTO grievance_attachments (
+                attachment_id, grievance_id, file_name, mime_type, file_size,
+                capture_source, sha256_hash, image_blob, created_at
+            ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            """,
+            (
+                att_id,
+                grievance_id,
+                file_name,
+                mime_type,
+                len(image_bytes),
+                capture_source,
+                sha256_hash,
+                image_bytes,
+                created_at,
+            ),
+        )
+        return {
+            "attachment_id": att_id,
+            "grievance_id": grievance_id,
+            "file_name": file_name,
+            "mime_type": mime_type,
+            "file_size": len(image_bytes),
+            "capture_source": capture_source,
+            "sha256_hash": sha256_hash,
+            "created_at": created_at,
+        }
+
+    def get_attachment(self, grievance_id: str, attachment_id: str) -> Optional[Dict[str, Any]]:
+        """Fetch attachment metadata and binary image_blob."""
+        row = self._fetchone(
+            """
+            SELECT attachment_id, grievance_id, file_name, mime_type, file_size,
+                   capture_source, sha256_hash, image_blob, created_at
+            FROM grievance_attachments
+            WHERE grievance_id = %s AND attachment_id = %s
+            """,
+            (grievance_id, attachment_id),
+        )
+        if not row:
+            return None
+        d = dict(row)
+        d["image_blob"] = bytes(d["image_blob"])
+        return d

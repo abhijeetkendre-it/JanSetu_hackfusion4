@@ -77,22 +77,22 @@ export default function SlaRadar({ authUser, overview, refreshSignal, onMutated 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div className="kpi-grid">
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ '--kpi-accent': 'var(--amber)' }}>
           <div className="kpi-label">Approaching SLA</div>
           <div className="kpi-val" style={{ color: 'var(--accent-amber)' }}>{summary.APPROACHING_BREACH ?? 0}</div>
           <div className="kpi-sub">≤ 24h left or ≥ 75% elapsed</div>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ '--kpi-accent': 'var(--purple)' }}>
           <div className="kpi-label">Elevated Delay Risk</div>
           <div className="kpi-val" style={{ color: 'var(--accent-purple)' }}>{summary.HIGH_DELAY_RISK ?? 0}</div>
           <div className="kpi-sub">Based on department backlog &amp; trends</div>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ '--kpi-accent': 'var(--red)' }}>
           <div className="kpi-label">Overdue Cases</div>
           <div className="kpi-val" style={{ color: 'var(--accent-red)' }}>{summary.BREACHED ?? 0}</div>
           <div className="kpi-sub">Past target SLA resolution date</div>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ '--kpi-accent': 'var(--green)' }}>
           <div className="kpi-label">On Track</div>
           <div className="kpi-val" style={{ color: 'var(--accent-green)' }}>{summary.ON_TRACK ?? 0}</div>
           <div className="kpi-sub">Within target SLA window</div>
@@ -112,7 +112,7 @@ export default function SlaRadar({ authUser, overview, refreshSignal, onMutated 
         </div>
       )}
 
-      <div className="grid-2" style={{ gridTemplateColumns: '1.25fr 0.75fr' }}>
+      <div className="grid-2-sla">
         <div className="card">
           <div className="card-header">
             <h3 className="card-title">

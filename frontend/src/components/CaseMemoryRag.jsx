@@ -43,19 +43,6 @@ export default function CaseMemoryRag({ categories, talukas, refreshSignal }) {
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
 
-  const loadStats = async () => {
-    try {
-      const s = await api.getRagStats();
-      setStats(s);
-    } catch (err) {
-      setError(err.message);
-    }
-  };
-
-  useEffect(() => {
-    loadStats();
-  }, [refreshSignal]);
-
   const runSearch = async (overrides = null) => {
     const q = overrides?.query ?? queryText;
     const cat = overrides?.category_id ?? categoryId;
@@ -88,7 +75,7 @@ export default function CaseMemoryRag({ categories, talukas, refreshSignal }) {
 
   useEffect(() => {
     runSearch();
-  }, []);
+  }, [refreshSignal]);
 
   const handlePreset = (preset) => {
     setQueryText(preset.query);
@@ -100,21 +87,21 @@ export default function CaseMemoryRag({ categories, talukas, refreshSignal }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div className="kpi-grid">
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ '--kpi-accent': 'var(--cyan)' }}>
           <div className="kpi-label">Historical Precedents</div>
           <div className="kpi-val mono" style={{ color: 'var(--accent-cyan)' }}>
             {stats?.mock_history_vectors ?? 800}
           </div>
           <div className="kpi-sub">Archived resolved &amp; active cases</div>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ '--kpi-accent': 'var(--primary)' }}>
           <div className="kpi-label">New Submissions Indexed</div>
           <div className="kpi-val mono">
             {stats?.live_submission_vectors ?? 0}
           </div>
           <div className="kpi-sub">Recent portal submissions</div>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card" style={{ '--kpi-accent': 'var(--green)' }}>
           <div className="kpi-label">Total Searchable Cases</div>
           <div className="kpi-val mono" style={{ color: 'var(--accent-green)' }}>
             {stats?.total_vectors ?? 800}
@@ -123,7 +110,7 @@ export default function CaseMemoryRag({ categories, talukas, refreshSignal }) {
         </div>
       </div>
 
-      <div className="grid-2" style={{ gridTemplateColumns: '0.9fr 1.1fr' }}>
+      <div className="grid-2-rag">
         <div className="card">
           <div className="card-header">
             <h3 className="card-title">
@@ -159,10 +146,12 @@ export default function CaseMemoryRag({ categories, talukas, refreshSignal }) {
             </div>
           </div>
 
-          <label style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
+          <label htmlFor="rag-query-text" style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginBottom: 5 }}>
             Inbound Complaint / Semantic Query Text
           </label>
           <textarea
+            id="rag-query-text"
+            name="query_text"
             className="textarea"
             rows={3}
             value={queryText}
@@ -170,12 +159,12 @@ export default function CaseMemoryRag({ categories, talukas, refreshSignal }) {
             placeholder="Describe complaint in English, Marathi, Hindi, or Hinglish..."
           />
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.7fr', gap: 8, marginTop: 10 }}>
+          <div className="grid-3-rag" style={{ marginTop: 10 }}>
             <div>
-              <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 3 }}>
+              <label htmlFor="rag-category-id" style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 3 }}>
                 Category Hint (Optional)
               </label>
-              <select className="select" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+              <select id="rag-category-id" name="category_id" className="select" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
                 <option value="">Pure Semantic (No Hint)</option>
                 {categories.map((c) => (
                   <option key={c.category_id} value={c.category_id}>
@@ -185,10 +174,10 @@ export default function CaseMemoryRag({ categories, talukas, refreshSignal }) {
               </select>
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 3 }}>
+              <label htmlFor="rag-taluka" style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 3 }}>
                 Taluka Filter (Optional)
               </label>
-              <select className="select" value={taluka} onChange={(e) => setTaluka(e.target.value)}>
+              <select id="rag-taluka" name="taluka" className="select" value={taluka} onChange={(e) => setTaluka(e.target.value)}>
                 <option value="">All 16 Talukas</option>
                 {Object.keys(talukas).map((t) => (
                   <option key={t} value={t}>
@@ -198,10 +187,10 @@ export default function CaseMemoryRag({ categories, talukas, refreshSignal }) {
               </select>
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 3 }}>
+              <label htmlFor="rag-top-k" style={{ display: 'block', fontSize: 11, color: 'var(--text-muted)', marginBottom: 3 }}>
                 Top-K Results
               </label>
-              <select className="select" value={topK} onChange={(e) => setTopK(Number(e.target.value))}>
+              <select id="rag-top-k" name="top_k" className="select" value={topK} onChange={(e) => setTopK(Number(e.target.value))}>
                 <option value={3}>Top 3</option>
                 <option value={5}>Top 5</option>
                 <option value={8}>Top 8</option>
@@ -211,12 +200,12 @@ export default function CaseMemoryRag({ categories, talukas, refreshSignal }) {
           </div>
 
           <div style={{ display: 'flex', gap: 14, marginTop: 10, fontSize: 12, color: 'var(--text-muted)' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-              <input type="checkbox" checked={historyOnly} onChange={(e) => setHistoryOnly(e.target.checked)} />
+            <label htmlFor="rag-history-only" style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+              <input id="rag-history-only" name="history_only" type="checkbox" checked={historyOnly} onChange={(e) => setHistoryOnly(e.target.checked)} />
               Historical Cases Only
             </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-              <input type="checkbox" checked={publicMode} onChange={(e) => setPublicMode(e.target.checked)} />
+            <label htmlFor="rag-public-mode" style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+              <input id="rag-public-mode" name="public_mode" type="checkbox" checked={publicMode} onChange={(e) => setPublicMode(e.target.checked)} />
               Privacy Redaction Mode
             </label>
           </div>

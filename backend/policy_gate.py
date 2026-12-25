@@ -139,7 +139,7 @@ class PolicyGateEngine:
 
     @staticmethod
     def redact_for_public(grievance: Dict[str, Any]) -> Dict[str, Any]:
-        """Never expose PII, citizen contacts, raw original text, or sensitive locations in public dashboards."""
+        """Never expose PII, citizen contacts, raw original text, or sensitive/exact locations in public dashboards."""
         public = dict(grievance)
         public.pop("tracking_token_hash", None)
         public.pop("citizen_user_id", None)
@@ -151,6 +151,15 @@ class PolicyGateEngine:
             public["citizen_mobile"] = "[PROTECTED]"
         if public.get("citizen_email"):
             public["citizen_email"] = "[PROTECTED]"
+
+        has_exact_loc = public.get("location_lat") is not None and public.get("location_lng") is not None
+        public["has_exact_location"] = has_exact_loc
+        public["location_lat"] = None
+        public["location_lng"] = None
+        public["location_accuracy_m"] = None
+        public["location_captured_at"] = ""
+        public["location_source"] = ""
+
         if public.get("identity_hiding") or public.get("sensitive"):
             public["complaint_text"] = (
                 public.get("pii_redacted_summary")
@@ -158,7 +167,9 @@ class PolicyGateEngine:
             )
             public["broad_location_locality"] = "[PROTECTED-LOCALITY]"
             public["assigned_officer"] = "Authorised Confidential Review Cell"
+            public["location_label"] = "[PROTECTED-LOCATION]" if has_exact_loc else ""
         else:
             public["complaint_text"] = public.get("pii_redacted_summary") or public["complaint_text"]
+            public["location_label"] = "[SHARED WITH ASSIGNED OFFICER]" if has_exact_loc else ""
         return public
 
