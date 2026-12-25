@@ -166,9 +166,14 @@ a:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
-[tabindex]:focus-visible {
+[tabindex="0"]:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+
+#main-content:focus,
+#main-content:focus-visible {
+  outline: none;
 }
 
 /* Shell Layout */
