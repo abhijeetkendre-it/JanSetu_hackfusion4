@@ -103,7 +103,7 @@
 html,
 body {
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 html[data-font="large"] {
@@ -491,7 +491,7 @@ textarea:focus-visible,
   width: 100%;
   max-width: 1320px;
   margin: 0 auto;
-  padding: 20px 24px 36px;
+  padding: 20px 24px 24px;
   min-width: 0;
 }
 
@@ -813,7 +813,23 @@ textarea:focus-visible,
 .grid-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
+  align-items: start;
+}
+
+.grid-3 > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+@media (min-width: 721px) {
+  .grid-3 .field-label {
+    min-height: 20px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 .grid-3-rag {
@@ -1361,6 +1377,11 @@ textarea:focus-visible,
   padding: 9px 12px;
   font-size: 13.5px;
   font-family: inherit;
+}
+
+.input,
+.select {
+  min-height: 40px;
 }
 
 .input.input-error,

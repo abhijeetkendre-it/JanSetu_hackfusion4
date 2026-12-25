@@ -476,7 +476,7 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
               <select
                 className="select"
-                style={{ width: 'auto', padding: '6px 10px', fontSize: 12.5 }}
+                style={{ width: 'auto', minHeight: 36, padding: '6px 10px', fontSize: 12.5 }}
                 value={voiceLang}
                 onChange={(e) => {
                   const nextLang = e.target.value;
@@ -733,7 +733,7 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
                   autoComplete="email"
                   className={`input ${fieldErrors.citizenEmail ? 'input-error' : ''}`}
                   type="email"
-                  placeholder="Optional email address"
+                  placeholder="For status emails (optional)"
                   aria-invalid={Boolean(fieldErrors.citizenEmail)}
                   aria-describedby={fieldErrors.citizenEmail ? 'err-citizen-email' : undefined}
                   value={citizenEmail}
