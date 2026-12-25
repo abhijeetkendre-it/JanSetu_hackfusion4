@@ -86,6 +86,12 @@ export default function CaseMemoryRag({ categories, talukas, refreshSignal }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div>
+        <h1 className="page-h1" style={{ fontSize: '1.35rem' }}>Similar Grievances Reference</h1>
+        <p className="card-subtitle" style={{ marginTop: 2 }}>
+          Review past grievances and resolution notes as supporting context.
+        </p>
+      </div>
       <div className="kpi-grid">
         <div className="kpi-card" style={{ '--kpi-accent': 'var(--cyan)' }}>
           <div className="kpi-label">Historical Precedents</div>
@@ -128,7 +134,7 @@ export default function CaseMemoryRag({ categories, talukas, refreshSignal }) {
             <div style={{ fontSize: 11.5, color: 'var(--text-dim)', marginBottom: 6 }}>
               Quick Search Examples:
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
+            <div className="kv-grid" style={{ padding: 0, border: 'none', background: 'transparent' }}>
               {SAMPLE_QUERIES.map((sq) => (
                 <button
                   key={sq.label}

@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowRight,
-  Bot,
   Check,
   CheckCircle2,
   Copy,
-  Cpu,
   FileCheck2,
   GitBranch,
   Languages,
@@ -58,6 +57,7 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
   const [photoItems, setPhotoItems] = useState([]);
   const [uploadedPhotosCount, setUploadedPhotosCount] = useState(0);
   const [confirmAutoAck, setConfirmAutoAck] = useState(false);
+  const [consentAccepted, setConsentAccepted] = useState(true);
 
   const [listening, setListening] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState('');
@@ -65,6 +65,7 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
   const [analyzing, setAnalyzing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
 
   const [analysis, setAnalysis] = useState(null);
   const [submissionResult, setSubmissionResult] = useState(null);
@@ -114,19 +115,19 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
     switch (errCode) {
       case 'not-allowed':
       case 'service-not-allowed':
-        return 'Microphone permission denied. Allow microphone access in your browser site settings and Windows Privacy Settings.';
+        return 'Microphone permission denied. Allow microphone access in browser settings or type your grievance.';
       case 'audio-capture':
-        return 'No working microphone found. Check your Windows default input device and mute switch.';
+        return 'No working microphone found. Check your input device or type your grievance.';
       case 'network':
-        return 'Browser speech service unreachable (network error). Chrome/Edge requires internet access and does not work if blocked by Brave Shields, VPN, or firewall.';
+        return 'Browser speech service unreachable. Check your internet connection or type your grievance.';
       case 'no-speech':
-        return 'No speech detected. Check that your microphone is unmuted and selected as the default input, then try again.';
+        return 'No speech detected. Check that your microphone is unmuted and try again.';
       case 'language-not-supported':
         return `Voice language (${lang}) is not supported by this browser. Try Hindi (hi-IN) or English (en-IN).`;
       case 'aborted':
         return 'Voice capture was interrupted. Click Voice Input to try again.';
       default:
-        return `Voice capture stopped (${errCode || 'unknown error'}). You can edit the text or try again.`;
+        return `Voice capture stopped (${errCode || 'unknown error'}). You can type or try again.`;
     }
   };
 
@@ -146,14 +147,14 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
     }
     if (typeof window !== 'undefined' && window.isSecureContext === false) {
       setVoiceIsError(true);
-      setVoiceStatus('Microphone access requires HTTPS or localhost (http://localhost:5173).');
+      setVoiceStatus('Microphone access requires HTTPS or localhost.');
       return;
     }
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       setVoiceIsError(true);
       setVoiceStatus(
-        'Browser Web Speech API unavailable in this browser — please use Chrome/Edge or type your grievance in Marathi, Hindi, Hinglish, or English.'
+        'Voice input is unavailable in this browser. Please type your grievance in Marathi, Hindi, Hinglish, or English.'
       );
       return;
     }
@@ -184,7 +185,7 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
 
       recognition.onstart = () => {
         if (recognitionRef.current !== recognition) return;
-        setVoiceStatus(`Listening (${activeLang})... speak naturally in Marathi, Hindi, or English.`);
+        setVoiceStatus(`Listening (${activeLang})... speak clearly.`);
       };
       recognition.onaudiostart = () => {
         if (recognitionRef.current !== recognition) return;
@@ -210,7 +211,7 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
       };
       recognition.onnomatch = () => {
         if (recognitionRef.current !== recognition) return;
-        setVoiceStatus(`Could not recognize speech in ${activeLang}. Speak clearly or try switching language.`);
+        setVoiceStatus(`Could not recognize speech in ${activeLang}. Try again or type your grievance.`);
       };
       recognition.onerror = (ev) => {
         if (recognitionRef.current !== recognition) return;
@@ -227,20 +228,16 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
         if (recognitionRef.current !== recognition) return;
         setListening(false);
         recognitionRef.current = null;
-        if (voiceErrorRef.current) {
-          return;
-        }
+        if (voiceErrorRef.current) return;
         if (gotTranscriptRef.current) {
           setVoiceIsError(false);
-          setVoiceStatus('Voice transcript captured. Click "Review & Classify" to preview routing.');
+          setVoiceStatus('Voice transcript captured. Review your text below and continue.');
         } else if (manualStopRef.current) {
           setVoiceIsError(true);
-          setVoiceStatus('Stopped before any speech was transcribed. Check your microphone input and try again.');
+          setVoiceStatus('Stopped before speech was transcribed. Try again or type below.');
         } else {
           setVoiceIsError(true);
-          setVoiceStatus(
-            `No speech was transcribed (${activeLang}). Check your microphone input, ensure internet access for browser speech recognition, or try Chrome/Edge.`
-          );
+          setVoiceStatus(`No speech transcribed (${activeLang}). Check your microphone or type below.`);
         }
       };
       recognition.start();
@@ -250,6 +247,24 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
       setVoiceIsError(true);
       setVoiceStatus(`Could not start microphone: ${err.message}`);
     }
+  };
+
+  const validateFields = (textToUse, nameToUse, mobileToUse, emailToUse) => {
+    const errs = {};
+    if (!textToUse.trim() || textToUse.trim().length < 3) {
+      errs.complaintText = 'Describe your grievance (at least 3 characters).';
+    }
+    if (!nameToUse.trim() || nameToUse.trim().length < 2) {
+      errs.citizenName = 'Enter your full name (at least 2 characters).';
+    }
+    const mobileDigits = mobileToUse.replace(/\D/g, '');
+    if (mobileDigits.length < 10 || mobileDigits.length > 13) {
+      errs.citizenMobile = 'Enter a valid 10-digit mobile number.';
+    }
+    if (emailToUse.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailToUse.trim())) {
+      errs.citizenEmail = 'Enter a valid email address or leave this field blank.';
+    }
+    return errs;
   };
 
   const runAnalyze = async (overrideParams = null) => {
@@ -267,19 +282,14 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
     const emailToUse = overrideParams?.citizenEmail ?? citizenEmail;
     const hideToUse = overrideParams?.hidePersonalDetails ?? hidePersonalDetails;
 
-    if (!textToUse.trim() || textToUse.trim().length < 3) {
-      setError('Please enter or speak a grievance description first.');
+    const errs = validateFields(textToUse, nameToUse, mobileToUse, emailToUse);
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors(errs);
+      setError('Please correct the highlighted fields below.');
       return;
     }
-    if (!nameToUse.trim() || nameToUse.trim().length < 2) {
-      setError('Please enter your full name (at least 2 characters).');
-      return;
-    }
-    const mobileDigits = mobileToUse.replace(/\D/g, '');
-    if (mobileDigits.length < 10) {
-      setError('Please enter a valid 10-digit mobile number.');
-      return;
-    }
+
+    setFieldErrors({});
     setError('');
     setSubmissionResult(null);
     setUploadedPhotosCount(0);
@@ -290,7 +300,7 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
         taluka: talukaToUse,
         locality: localityToUse,
         category_id: catToUse,
-        channel: listening ? `Voice (${langCode})` : 'Conversational Text/Voice',
+        channel: listening ? `Voice (${langCode})` : 'Web Form',
         view_mode: authUser?.is_officer ? 'officer' : 'public',
         citizen_name: nameToUse,
         citizen_mobile: mobileToUse,
@@ -322,14 +332,17 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
 
   const handleConfirmSubmit = async () => {
     if (!complaintText.trim() || analyzing || submitting) return;
-    if (!citizenName.trim() || citizenName.trim().length < 2) {
-      setError('Please enter your full name (at least 2 characters).');
+    const errs = validateFields(complaintText, citizenName, citizenMobile, citizenEmail);
+    if (!consentAccepted) {
+      errs.consent = 'Please confirm consent to submit this grievance for departmental review.';
+    }
+    if (Object.keys(errs).length > 0) {
+      setFieldErrors(errs);
+      setError(errs.consent || 'Please review your entered details before submitting.');
       return;
     }
-    if (citizenMobile.replace(/\D/g, '').length < 10) {
-      setError('Please enter a valid 10-digit mobile number.');
-      return;
-    }
+
+    setFieldErrors({});
     setError('');
     setUploadedPhotosCount(0);
     setSubmitting(true);
@@ -401,9 +414,11 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
     setPhotoItems([]);
     setUploadedPhotosCount(0);
     setConfirmAutoAck(false);
+    setConsentAccepted(true);
     setAnalysis(null);
     setSubmissionResult(null);
     setError('');
+    setFieldErrors({});
     setVoiceStatus('');
     setCurrentStep(1);
   };
@@ -425,13 +440,12 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
 
   return (
     <div>
-      {/* 3-Step Civic Intake Progress (Single Line on All Devices) */}
+      {/* 3-Step Intake Stepper */}
       <div className="stepper stepper-3" aria-label="Grievance Submission Steps">
         <div
           className={`stepper-step ${currentStep > 1 ? 'done' : 'active'}`}
           onClick={currentStep === 2 ? () => { setError(''); setCurrentStep(1); } : undefined}
           style={currentStep === 2 ? { cursor: 'pointer' } : undefined}
-          title={currentStep === 2 ? 'Go back to edit grievance details' : undefined}
         >
           <span className="stepper-dot">{currentStep > 1 ? <Check size={12} /> : '1'}</span>
           <span className="stepper-step-label">Describe</span>
@@ -442,27 +456,27 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
         </div>
         <div className={`stepper-step ${currentStep === 3 ? 'done' : ''}`}>
           <span className="stepper-dot">{currentStep === 3 ? <Check size={12} /> : '3'}</span>
-          <span className="stepper-step-label">Submit</span>
+          <span className="stepper-step-label">Reference ID</span>
         </div>
       </div>
 
-      {/* Step 1: Describe & Attach Evidence */}
+      {/* Step 1: Describe & Contact */}
       {currentStep === 1 && (
-        <div className="card" style={{ maxWidth: 780, margin: '0 auto' }}>
+        <div className="card" style={{ maxWidth: 800, margin: '0 auto' }}>
           <div className="card-header">
             <div>
-              <h3 className="card-title">
-                <Languages size={18} color="var(--accent-blue)" />
-                {t('submitTitle')}
-              </h3>
-              <div className="card-subtitle">
-                Speak or type in Marathi, Hindi, Hinglish, or English. AI detects department, locality, and SLA automatically.
-              </div>
+              <h1 className="page-h1" style={{ fontSize: '1.35rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Languages size={19} color="var(--accent-blue)" />
+                <span>{t('submitTitle')}</span>
+              </h1>
+              <p className="card-subtitle">
+                Write or speak in Marathi, Hindi, Hinglish, or English. Fields marked with * are required.
+              </p>
             </div>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
               <select
                 className="select"
-                style={{ width: 'auto', padding: '5px 10px', fontSize: 12 }}
+                style={{ width: 'auto', padding: '6px 10px', fontSize: 12.5 }}
                 value={voiceLang}
                 onChange={(e) => {
                   const nextLang = e.target.value;
@@ -474,7 +488,7 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
                     try {
                       activeRecognition.stop();
                     } catch {
-                      // ignore stop errors
+                      // ignore
                     }
                     setListening(false);
                     setVoiceIsError(false);
@@ -483,26 +497,25 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
                 }}
                 aria-label="Voice recognition language"
               >
-                <option value="mr-IN">मराठी (mr-IN)</option>
-                <option value="hi-IN">हिन्दी (hi-IN)</option>
+                <option value="mr-IN">Marathi (mr-IN)</option>
+                <option value="hi-IN">Hindi (hi-IN)</option>
                 <option value="en-IN">English (en-IN)</option>
               </select>
               <button
                 type="button"
                 className={`btn ${listening ? 'btn-mic-active' : ''}`}
                 onClick={startVoiceCapture}
-                title="Capture voice complaint via browser SpeechRecognition"
               >
                 {listening ? (
-                  <span key="mic-on" style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                  <>
                     <MicOff size={15} />
                     <span>{t('listening')}</span>
-                  </span>
+                  </>
                 ) : (
-                  <span key="mic-off" style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                  <>
                     <Mic size={15} />
                     <span>{t('voiceInput')}</span>
-                  </span>
+                  </>
                 )}
               </button>
             </div>
@@ -510,8 +523,10 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
 
           {voiceStatus && (
             <div
+              role="status"
+              aria-live="polite"
               style={{
-                fontSize: 12,
+                fontSize: 12.5,
                 color: voiceIsError ? 'var(--accent-red)' : 'var(--accent-cyan)',
                 marginBottom: 10,
               }}
@@ -520,26 +535,38 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
             </div>
           )}
 
-          <label htmlFor="intake-complaint-text" style={{ display: 'block', fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 6 }}>
-            {t('submitPrompt')}
-          </label>
-          <textarea
-            id="intake-complaint-text"
-            name="complaint_text"
-            className="textarea"
-            rows={4}
-            placeholder="e.g., Water pipe leaking near main road / आमच्या भागात पाणी येत नाही / सड़क पर गड्ढा है..."
-            value={complaintText}
-            onChange={(e) => {
-              setComplaintText(e.target.value);
-              setAnalysis(null);
-              setSubmissionResult(null);
-            }}
-          />
+          <div>
+            <label htmlFor="intake-complaint-text" className="field-label">
+              {t('submitPrompt')}
+            </label>
+            <textarea
+              id="intake-complaint-text"
+              name="complaint_text"
+              className={`textarea ${fieldErrors.complaintText ? 'input-error' : ''}`}
+              rows={4}
+              placeholder="Describe what happened, where it occurred, and since when (for example: water pipeline leak near main road)."
+              value={complaintText}
+              aria-required="true"
+              aria-invalid={Boolean(fieldErrors.complaintText)}
+              aria-describedby={fieldErrors.complaintText ? 'err-complaint-text' : 'hint-complaint-text'}
+              onChange={(e) => {
+                setComplaintText(e.target.value);
+                setAnalysis(null);
+                setSubmissionResult(null);
+                if (fieldErrors.complaintText) setFieldErrors((p) => ({ ...p, complaintText: '' }));
+              }}
+            />
+            <div id="hint-complaint-text" className="field-hint">
+              Include landmark or ward details if known so the grievance reaches the right team quickly.
+            </div>
+            {fieldErrors.complaintText && (
+              <div id="err-complaint-text" className="field-error-text">{fieldErrors.complaintText}</div>
+            )}
+          </div>
 
-          <div className="grid-3" style={{ marginTop: 12 }}>
+          <div className="grid-3" style={{ marginTop: 14 }}>
             <div>
-              <label htmlFor="intake-taluka" style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
+              <label htmlFor="intake-taluka" className="field-label" style={{ fontSize: 12 }}>
                 {t('talukaLabel')}
               </label>
               <select
@@ -557,16 +584,16 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
                 }}
               >
                 <option value="">Auto-detect from text</option>
-                {Object.keys(talukas).map((t) => (
-                  <option key={t} value={t}>
-                    {t}
+                {Object.keys(talukas).map((tal) => (
+                  <option key={tal} value={tal}>
+                    {tal}
                   </option>
                 ))}
               </select>
             </div>
 
             <div>
-              <label htmlFor="intake-locality" style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
+              <label htmlFor="intake-locality" className="field-label" style={{ fontSize: 12 }}>
                 {t('localityLabel')}
               </label>
               <select
@@ -591,7 +618,7 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
             </div>
 
             <div>
-              <label htmlFor="intake-category" style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
+              <label htmlFor="intake-category" className="field-label" style={{ fontSize: 12 }}>
                 {t('categoryLabel')}
               </label>
               <select
@@ -605,10 +632,10 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
                   setSubmissionResult(null);
                 }}
               >
-                <option value="">AI Auto-Classify</option>
+                <option value="">Auto-select category</option>
                 {categories.map((c) => (
                   <option key={c.category_id} value={c.category_id}>
-                    {c.category_id} — {c.subcategory} {c.sensitive ? '🔒' : ''}
+                    {c.category_id} — {c.subcategory} {c.sensitive ? '[Confidential]' : ''}
                   </option>
                 ))}
               </select>
@@ -634,129 +661,156 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
             disabled={submitting}
           />
 
-          <div className="grid-3" style={{ marginTop: 12 }}>
-            <div>
-              <label htmlFor="intake-citizen-name" style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
-                {t('nameLabel')}
-              </label>
+          <div className="surface-box" style={{ marginTop: 14 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 4 }}>
+              Contact Details
+            </div>
+            <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--text-muted)' }}>
+              Your name and mobile number are requested so the assigned department can verify your report and send status updates. You can hide these details from general officer views below.
+            </p>
+            <div className="grid-3">
+              <div>
+                <label htmlFor="intake-citizen-name" className="field-label" style={{ fontSize: 12 }}>
+                  {t('nameLabel')}
+                </label>
+                <input
+                  id="intake-citizen-name"
+                  name="citizen_name"
+                  autoComplete="name"
+                  className={`input ${fieldErrors.citizenName ? 'input-error' : ''}`}
+                  placeholder="Enter your full name"
+                  required
+                  aria-required="true"
+                  aria-invalid={Boolean(fieldErrors.citizenName)}
+                  aria-describedby={fieldErrors.citizenName ? 'err-citizen-name' : undefined}
+                  value={citizenName}
+                  onChange={(e) => {
+                    setCitizenName(e.target.value);
+                    setAnalysis(null);
+                    setSubmissionResult(null);
+                    if (fieldErrors.citizenName) setFieldErrors((p) => ({ ...p, citizenName: '' }));
+                  }}
+                />
+                {fieldErrors.citizenName && (
+                  <div id="err-citizen-name" className="field-error-text">{fieldErrors.citizenName}</div>
+                )}
+              </div>
+              <div>
+                <label htmlFor="intake-citizen-mobile" className="field-label" style={{ fontSize: 12 }}>
+                  {t('mobileLabel')}
+                </label>
+                <input
+                  id="intake-citizen-mobile"
+                  name="citizen_mobile"
+                  autoComplete="tel"
+                  type="tel"
+                  inputMode="tel"
+                  className={`input ${fieldErrors.citizenMobile ? 'input-error' : ''}`}
+                  placeholder="10-digit mobile number"
+                  required
+                  aria-required="true"
+                  aria-invalid={Boolean(fieldErrors.citizenMobile)}
+                  aria-describedby={fieldErrors.citizenMobile ? 'err-citizen-mobile' : undefined}
+                  value={citizenMobile}
+                  onChange={(e) => {
+                    setCitizenMobile(e.target.value);
+                    setAnalysis(null);
+                    setSubmissionResult(null);
+                    if (fieldErrors.citizenMobile) setFieldErrors((p) => ({ ...p, citizenMobile: '' }));
+                  }}
+                />
+                {fieldErrors.citizenMobile && (
+                  <div id="err-citizen-mobile" className="field-error-text">{fieldErrors.citizenMobile}</div>
+                )}
+              </div>
+              <div>
+                <label htmlFor="intake-citizen-email" className="field-label" style={{ fontSize: 12 }}>
+                  {t('emailLabel')}
+                </label>
+                <input
+                  id="intake-citizen-email"
+                  name="citizen_email"
+                  autoComplete="email"
+                  className={`input ${fieldErrors.citizenEmail ? 'input-error' : ''}`}
+                  type="email"
+                  placeholder="Optional email address"
+                  aria-invalid={Boolean(fieldErrors.citizenEmail)}
+                  aria-describedby={fieldErrors.citizenEmail ? 'err-citizen-email' : undefined}
+                  value={citizenEmail}
+                  onChange={(e) => {
+                    setCitizenEmail(e.target.value);
+                    setAnalysis(null);
+                    setSubmissionResult(null);
+                    if (fieldErrors.citizenEmail) setFieldErrors((p) => ({ ...p, citizenEmail: '' }));
+                  }}
+                />
+                {fieldErrors.citizenEmail && (
+                  <div id="err-citizen-email" className="field-error-text">{fieldErrors.citizenEmail}</div>
+                )}
+              </div>
+            </div>
+
+            <label
+              htmlFor="intake-hide-details"
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 8,
+                marginTop: 12,
+                padding: '9px 10px',
+                borderRadius: 8,
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border)',
+                fontSize: 12,
+                color: 'var(--text-muted)',
+                cursor: 'pointer',
+              }}
+            >
               <input
-                id="intake-citizen-name"
-                name="citizen_name"
-                autoComplete="name"
-                className="input"
-                placeholder="e.g., Rahul Sharma"
-                required
-                aria-required="true"
-                value={citizenName}
+                id="intake-hide-details"
+                name="hide_personal_details"
+                type="checkbox"
+                style={{ marginTop: 2 }}
+                checked={hidePersonalDetails}
                 onChange={(e) => {
-                  setCitizenName(e.target.value);
+                  setHidePersonalDetails(e.target.checked);
                   setAnalysis(null);
                   setSubmissionResult(null);
                 }}
               />
-            </div>
-            <div>
-              <label htmlFor="intake-citizen-mobile" style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
-                {t('mobileLabel')}
-              </label>
-              <input
-                id="intake-citizen-mobile"
-                name="citizen_mobile"
-                autoComplete="tel"
-                type="tel"
-                className="input"
-                placeholder="e.g., 9912345678"
-                required
-                aria-required="true"
-                value={citizenMobile}
-                onChange={(e) => {
-                  setCitizenMobile(e.target.value);
-                  setAnalysis(null);
-                  setSubmissionResult(null);
-                }}
-              />
-            </div>
-            <div>
-              <label htmlFor="intake-citizen-email" style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
-                {t('emailLabel')}
-              </label>
-              <input
-                id="intake-citizen-email"
-                name="citizen_email"
-                autoComplete="email"
-                className="input"
-                type="email"
-                placeholder="e.g., citizen@example.com"
-                value={citizenEmail}
-                onChange={(e) => {
-                  setCitizenEmail(e.target.value);
-                  setAnalysis(null);
-                  setSubmissionResult(null);
-                }}
-              />
-            </div>
+              <span>
+                <strong style={{ color: 'var(--text)' }}>{t('hideDetailsLabel')}</strong> {t('hideDetailsDesc')}
+              </span>
+            </label>
           </div>
 
-          <label
-            htmlFor="intake-hide-details"
-            style={{
-              display: 'flex',
-              alignItems: 'flex-start',
-              gap: 8,
-              marginTop: 10,
-              padding: '8px 10px',
-              borderRadius: 8,
-              background: 'var(--primary-soft)',
-              border: '1px solid var(--border)',
-              fontSize: 12,
-              color: 'var(--text-muted)',
-              cursor: 'pointer',
-            }}
-          >
-            <input
-              id="intake-hide-details"
-              name="hide_personal_details"
-              type="checkbox"
-              style={{ marginTop: 2 }}
-              checked={hidePersonalDetails}
-              onChange={(e) => {
-                setHidePersonalDetails(e.target.checked);
-                setAnalysis(null);
-                setSubmissionResult(null);
-              }}
-            />
-            <span>
-              <strong style={{ color: 'var(--text)' }}>{t('hideDetailsLabel')}</strong> {t('hideDetailsDesc')}
-            </span>
-          </label>
-
           {error && (
-            <div className="alert-box alert-dup" style={{ marginTop: 12 }}>
-              <strong>Error:</strong> {error}
+            <div className="alert-box alert-error" role="alert" aria-live="polite" style={{ marginTop: 12 }}>
+              <AlertCircle size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+              {error}
             </div>
           )}
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 14, alignItems: 'center' }}>
             <button type="button" className="btn btn-primary" onClick={() => runAnalyze()} disabled={analyzing || submitting}>
-              <Bot size={16} />
               <span>{analyzing ? t('btnReviewing') : t('btnReview')}</span>
+              <ArrowRight size={15} />
             </button>
           </div>
         </div>
       )}
 
-      {/* Step 2: Review AI Classification & Edit / Submit */}
+      {/* Step 2: Review & Consent */}
       {currentStep === 2 && analysis && (
-        <div className="card" style={{ maxWidth: 780, margin: '0 auto' }}>
+        <div className="card" style={{ maxWidth: 800, margin: '0 auto' }}>
           <div className="card-header">
             <div>
-              <h3 className="card-title">
-                <Cpu size={18} color="var(--accent-blue)" />
+              <h1 className="page-h1" style={{ fontSize: '1.35rem' }}>
                 {t('assessmentTitle')}
-              </h3>
-              <div className="card-subtitle">
-                Verify the detected department, category, and SLA timeline before submitting.
-              </div>
+              </h1>
+              <p className="card-subtitle">
+                Verify the detected department, category, and expected response timeline before submitting.
+              </p>
             </div>
             <button
               type="button"
@@ -768,7 +822,7 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
               disabled={submitting}
             >
               <Pencil size={14} />
-              <span>Edit</span>
+              <span>Edit Details</span>
             </button>
           </div>
 
@@ -776,10 +830,10 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
             <div className="alert-box alert-sensitive">
               <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, marginBottom: 4 }}>
                 <ShieldAlert size={17} />
-                Confidential Officer Review
+                <span>Confidential Officer Review</span>
               </div>
               <div style={{ fontSize: 12.5 }}>
-                This grievance involves a sensitive category. Identity protection is active and it will be routed directly to an authorized officer in{' '}
+                This grievance falls under a sensitive category. Identity protection is active and it will be routed directly to an authorized officer in{' '}
                 <strong>{policy.responsible_department}</strong>.
               </div>
             </div>
@@ -787,7 +841,7 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
             <div className="alert-box alert-ok">
               <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, marginBottom: 4 }}>
                 <FileCheck2 size={17} />
-                Department Routing Ready
+                <span>Department Routing Ready</span>
               </div>
               <div style={{ fontSize: 12.5 }}>
                 Assigned to <strong>{policy.responsible_department}</strong> under standard redressal guidelines.
@@ -799,10 +853,10 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
             <div className="alert-box alert-dup">
               <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, marginBottom: 4 }}>
                 <GitBranch size={16} />
-                Related Active Grievances Nearby ({dup.cluster_size})
+                <span>Related Active Grievances Nearby ({dup.cluster_size})</span>
               </div>
               <div style={{ fontSize: 12, marginBottom: 6 }}>
-                Similar grievances were recently reported in this area. Your submission will still be registered with its own unique tracking ID.
+                Similar grievances were recently reported in this area. Submitting will still register your own Reference ID.
               </div>
               {dup.related_cases.map((rc) => (
                 <div key={rc.grievance_id} style={{ fontSize: 12, marginTop: 4 }}>
@@ -813,48 +867,40 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
             </div>
           )}
 
-          {/* Structured Draft Grid */}
           <div className="kv-grid" style={{ marginBottom: 14 }}>
             <div className="kv-item">
               <span className="kv-label">Detected Language</span>
               <span className="kv-value"><strong>{draft.detected_language}</strong></span>
             </div>
             <div className="kv-item">
-              <span className="kv-label">Classification Confidence</span>
-              <span className="kv-value" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <strong className="mono">{Math.round(draft.confidence * 100)}%</strong>
-                <span className="bar-track" style={{ maxWidth: 90 }}>
-                  <span className="bar-fill" style={{ width: `${Math.round(draft.confidence * 100)}%`, background: 'var(--primary)' }} />
-                </span>
-              </span>
+              <span className="kv-label">Routing Confidence</span>
+              <span className="kv-value mono"><strong>{Math.round(draft.confidence * 100)}%</strong></span>
             </div>
             <div className="kv-item">
               <span className="kv-label">Category</span>
-              <span className="kv-value">
-                <strong>{draft.category_id} — {draft.category}</strong>
-              </span>
+              <span className="kv-value"><strong>{draft.category_id} — {draft.category}</strong></span>
             </div>
             <div className="kv-item">
               <span className="kv-label">Subcategory</span>
               <span className="kv-value"><strong>{draft.subcategory}</strong></span>
             </div>
             <div className="kv-item">
-              <span className="kv-label">Target Department</span>
+              <span className="kv-label">Assigned Department</span>
               <span className="kv-value"><strong>{policy.responsible_department}</strong></span>
             </div>
             <div className="kv-item">
-              <span className="kv-label">Expected Resolution</span>
+              <span className="kv-label">Expected Response Window</span>
               <span className="kv-value">
                 <strong>{policy.sla_days} days</strong> (Due <span className="mono">{sla.due_date}</span>)
               </span>
             </div>
             <div className="kv-item" style={{ gridColumn: '1 / -1' }}>
-              <span className="kv-label">Structured Summary</span>
+              <span className="kv-label">Summary</span>
               <span className="kv-value">{draft.structured_summary}</span>
             </div>
             {analysis?.live_location?.has_exact_location && (
               <div className="kv-item" style={{ gridColumn: '1 / -1', color: 'var(--accent-cyan)' }}>
-                <span className="kv-label">Exact Location Shared</span>
+                <span className="kv-label">Exact Location Attached</span>
                 <span className="kv-value">
                   <span className="mono">
                     {formatCoords(analysis.live_location.location_lat, analysis.live_location.location_lng)}
@@ -870,7 +916,7 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
               <div className="kv-item" style={{ gridColumn: '1 / -1', color: 'var(--accent-blue)' }}>
                 <span className="kv-label">Evidence Photos Ready</span>
                 <span className="kv-value">
-                  {photoItems.length} photo{photoItems.length === 1 ? '' : 's'} will be attached upon submission.
+                  {photoItems.length} photo{photoItems.length === 1 ? '' : 's'} will be uploaded on submission.
                 </span>
               </div>
             )}
@@ -882,7 +928,7 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
             )}
             {draft.clarification_prompt && (
               <div className="kv-item" style={{ gridColumn: '1 / -1', color: 'var(--accent-cyan)' }}>
-                <span className="kv-label">Additional Details Requested</span>
+                <span className="kv-label">Optional Clarification</span>
                 <span className="kv-value">{draft.clarification_prompt}</span>
               </div>
             )}
@@ -893,9 +939,9 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
               htmlFor="intake-confirm-auto-ack"
               style={{
                 display: 'flex',
-                alignItems: 'center',
+                alignItems: 'flex-start',
                 gap: 8,
-                marginBottom: 14,
+                marginBottom: 10,
                 fontSize: 12.5,
                 color: 'var(--text-muted)',
                 cursor: 'pointer',
@@ -905,16 +951,52 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
                 id="intake-confirm-auto-ack"
                 name="confirm_routine_auto_ack"
                 type="checkbox"
+                style={{ marginTop: 2 }}
                 checked={confirmAutoAck}
                 onChange={(e) => setConfirmAutoAck(e.target.checked)}
               />
-              Allow policy-compliant routine auto-acknowledgement &amp; resolution confirmation (only if non-sensitive &amp; high confidence)
+              <span>
+                Allow routine acknowledgement if eligible under department policy (non-sensitive grievances only).
+              </span>
             </label>
           )}
 
+          <label
+            htmlFor="intake-consent-checkbox"
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 8,
+              padding: '10px 12px',
+              borderRadius: 8,
+              background: 'var(--bg-elev)',
+              border: `1px solid ${fieldErrors.consent ? 'var(--red)' : 'var(--border)'}`,
+              marginBottom: 14,
+              fontSize: 12.5,
+              color: 'var(--text-muted)',
+              cursor: 'pointer',
+            }}
+          >
+            <input
+              id="intake-consent-checkbox"
+              name="consent_accepted"
+              type="checkbox"
+              style={{ marginTop: 2 }}
+              checked={consentAccepted}
+              onChange={(e) => {
+                setConsentAccepted(e.target.checked);
+                if (fieldErrors.consent) setFieldErrors((p) => ({ ...p, consent: '' }));
+              }}
+            />
+            <span>
+              <strong style={{ color: 'var(--text)' }}>Submission Consent:</strong> I confirm the information provided is accurate to the best of my knowledge and consent to sharing it with the assigned department for grievance redressal.
+            </span>
+          </label>
+
           {error && (
-            <div className="alert-box alert-dup" style={{ marginBottom: 14 }}>
-              <strong>Error:</strong> {error}
+            <div className="alert-box alert-error" role="alert" aria-live="polite" style={{ marginBottom: 14 }}>
+              <AlertCircle size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+              {error}
             </div>
           )}
 
@@ -946,108 +1028,120 @@ export default function CitizenIntake({ authUser, prefs = {}, categories, taluka
 
       {/* Step 3: Registered Receipt */}
       {currentStep === 3 && submissionResult && (
-        <div className="card" style={{ maxWidth: 780, margin: '0 auto' }}>
+        <div className="card" style={{ maxWidth: 800, margin: '0 auto' }} role="region" aria-live="polite">
           <div className="card-header">
             <div>
-              <h3 className="card-title">
-                <CheckCircle2 size={19} color="var(--accent-green)" />
-                Grievance Registered: <span className="mono">{submissionResult.grievance.grievance_id}</span>
-              </h3>
-              <div className="card-subtitle">
-                Your grievance has been logged and routed. Save your Grievance ID and Feedback Token below.
-              </div>
+              <span className="badge badge-green" style={{ marginBottom: 8 }}>
+                <CheckCircle2 size={12} />
+                <span>Grievance Submitted</span>
+              </span>
+              <h1 className="page-h1" style={{ fontSize: '1.35rem' }}>
+                Reference ID: <span className="mono">{submissionResult.grievance.grievance_id}</span>
+              </h1>
+              <p className="card-subtitle">
+                Save your Reference ID to track status updates anytime.
+              </p>
             </div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn"
-                style={{ padding: '6px 11px', fontSize: 12 }}
                 onClick={() => copyText('gid', submissionResult.grievance.grievance_id)}
               >
-                {copiedKey === 'gid' ? <Check size={13} /> : <Copy size={13} />}
-                <span>{copiedKey === 'gid' ? 'Copied ID' : 'Copy ID'}</span>
+                {copiedKey === 'gid' ? <Check size={14} /> : <Copy size={14} />}
+                <span>{copiedKey === 'gid' ? 'Copied ID' : 'Copy Reference ID'}</span>
               </button>
               {onOpenTrack && (
                 <button
                   type="button"
                   className="btn btn-primary"
-                  style={{ padding: '6px 12px', fontSize: 12 }}
                   onClick={() => onOpenTrack(submissionResult.grievance.grievance_id)}
                 >
-                  <span>Track Status</span>
-                  <ArrowRight size={13} />
+                  <span>Track This Grievance</span>
+                  <ArrowRight size={14} />
                 </button>
               )}
             </div>
           </div>
 
+          <div className="kv-grid" style={{ marginBottom: 14 }}>
+            <div className="kv-item">
+              <span className="kv-label">Current Status</span>
+              <span className="kv-value"><strong>{submissionResult.grievance.status}</strong></span>
+            </div>
+            <div className="kv-item">
+              <span className="kv-label">Assigned Department</span>
+              <span className="kv-value"><strong>{submissionResult.grievance.department_name}</strong></span>
+            </div>
+            <div className="kv-item">
+              <span className="kv-label">Priority</span>
+              <span className="kv-value">{submissionResult.grievance.priority}</span>
+            </div>
+            <div className="kv-item">
+              <span className="kv-label">Expected Response</span>
+              <span className="kv-value">
+                Target within <strong>{submissionResult.grievance.sla_days || analysis?.policy?.sla_days || '—'} days</strong>
+                {analysis?.sla_forecast?.due_date ? ` (by ${analysis.sla_forecast.due_date})` : ''}
+              </span>
+            </div>
+          </div>
+
           <div className="alert-box alert-ok" style={{ marginBottom: 14 }}>
-            <div style={{ fontSize: 13, lineHeight: 1.65 }}>
+            <div style={{ fontSize: 13, lineHeight: 1.6 }}>
               <div>
-                <strong>Status:</strong> {submissionResult.grievance.status} |{' '}
-                <strong>Department:</strong> {submissionResult.grievance.department_name} |{' '}
-                <strong>Priority:</strong> {submissionResult.grievance.priority}
+                <strong>Next Step:</strong> Your grievance is queued for review by {submissionResult.grievance.department_name}. Use your Reference ID on the Track Grievance page to follow status changes.
               </div>
-              {submissionResult.work_order?.work_order_id && (
-                <div>
-                  <strong>Reference Ticket:</strong>{' '}
-                  <span className="mono">{submissionResult.work_order.work_order_id}</span>
-                </div>
-              )}
               {submissionResult.tracking_token && (
-                <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span>
-                    <strong>Feedback Token:</strong>{' '}
-                    <span className="mono" style={{ color: 'var(--accent-amber)', fontWeight: 700 }}>
+                    <strong>Feedback Receipt Token:</strong>{' '}
+                    <span className="mono" style={{ fontWeight: 700 }}>
                       {submissionResult.tracking_token}
                     </span>{' '}
-                    <span style={{ color: 'var(--text-muted)' }}>(save this to submit feedback after resolution)</span>
+                    <span style={{ color: 'var(--text-muted)' }}>(needed to submit feedback after resolution)</span>
                   </span>
                   <button
                     type="button"
                     className="btn"
-                    style={{ padding: '2px 7px', fontSize: 11 }}
+                    style={{ padding: '3px 8px', fontSize: 11.5 }}
                     onClick={() => copyText('tok', submissionResult.tracking_token)}
                   >
-                    {copiedKey === 'tok' ? <Check size={11} /> : <Copy size={11} />}
+                    {copiedKey === 'tok' ? <Check size={12} /> : <Copy size={12} />}
                     <span>{copiedKey === 'tok' ? 'Copied' : 'Copy Token'}</span>
                   </button>
                 </div>
               )}
               {submissionResult.grievance?.has_exact_location && (
-                <div style={{ marginTop: 4, color: 'var(--accent-cyan)' }}>
-                  <strong>Exact Location:</strong> Live coordinates attached and shared securely with the assigned officer.
+                <div style={{ marginTop: 4 }}>
+                  <strong>Exact Location:</strong> Coordinates attached for the assigned officer.
                 </div>
               )}
               {uploadedPhotosCount > 0 && (
-                <div style={{ marginTop: 4, color: 'var(--accent-blue)' }}>
-                  <strong>Evidence Photos:</strong> {uploadedPhotosCount} photo{uploadedPhotosCount === 1 ? '' : 's'} saved (EXIF stripped, SHA-256 verified).
-                </div>
-              )}
-              {submissionResult.citizen_notification && (
-                <div style={{ marginTop: 4, color: 'var(--accent-green)' }}>
-                  <strong>Notification:</strong> {submissionResult.citizen_notification.channel} (
-                  {submissionResult.citizen_notification.delivery_status})
-                  {submissionResult.citizen_notification.recipient_email
-                    ? ` → ${submissionResult.citizen_notification.recipient_email}`
-                    : ''}
-                  {submissionResult.citizen_notification.recipient_mobile
-                    ? ` • ${submissionResult.citizen_notification.recipient_mobile}`
-                    : ''}
+                <div style={{ marginTop: 4 }}>
+                  <strong>Evidence Photos:</strong> {uploadedPhotosCount} photo{uploadedPhotosCount === 1 ? '' : 's'} saved (EXIF stripped).
                 </div>
               )}
             </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
             <button type="button" className="btn" onClick={handleStartAnother}>
               <PlusCircle size={15} />
               <span>Submit Another Grievance</span>
             </button>
+            {onOpenTrack && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => onOpenTrack(submissionResult.grievance.grievance_id)}
+              >
+                <span>View Status &amp; Timeline</span>
+                <ArrowRight size={15} />
+              </button>
+            )}
           </div>
         </div>
       )}
     </div>
   );
 }
-

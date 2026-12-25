@@ -71,6 +71,12 @@ export default function ObservabilityPanel({ authUser, refreshSignal }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div>
+        <h1 className="page-h1" style={{ fontSize: '1.35rem' }}>Audit Trail &amp; Notifications</h1>
+        <p className="card-subtitle" style={{ marginTop: 2 }}>
+          Inspect system audit logs, dispatch notifications, and citizen update records.
+        </p>
+      </div>
       {errorMsg && (
         <div className="alert-box alert-error">
           <AlertCircle size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />

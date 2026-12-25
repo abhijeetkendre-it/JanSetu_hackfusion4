@@ -76,6 +76,12 @@ export default function SlaRadar({ authUser, overview, refreshSignal, onMutated 
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div>
+        <h1 className="page-h1" style={{ fontSize: '1.35rem' }}>SLA Monitor</h1>
+        <p className="card-subtitle" style={{ marginTop: 2 }}>
+          Track grievances approaching or past target resolution deadlines and escalate when needed.
+        </p>
+      </div>
       <div className="kpi-grid">
         <div className="kpi-card" style={{ '--kpi-accent': 'var(--amber)' }}>
           <div className="kpi-label">Approaching SLA</div>

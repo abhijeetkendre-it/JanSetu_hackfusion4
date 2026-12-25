@@ -4,6 +4,7 @@ import {
   AlarmClock,
   Clock,
   Database,
+  Home,
   LogIn,
   LogOut,
   Menu,
@@ -25,6 +26,9 @@ import {
   setGoogleLanguage,
 } from './translations.js';
 
+const LandingPage = lazy(() => import('./components/LandingPage.jsx'));
+const LegalPages = lazy(() => import('./components/LegalPages.jsx'));
+const NotFoundPage = lazy(() => import('./components/NotFoundPage.jsx'));
 const CitizenIntake = lazy(() => import('./components/CitizenIntake.jsx'));
 const AuthPortal = lazy(() => import('./components/AuthPortal.jsx'));
 const HistoryPanel = lazy(() => import('./components/HistoryPanel.jsx'));
@@ -36,6 +40,7 @@ const ObservabilityPanel = lazy(() => import('./components/ObservabilityPanel.js
 const PublicPortal = lazy(() => import('./components/PublicPortal.jsx'));
 
 const MAIN_TABS = [
+  { id: 'home', key: 'navHome', icon: Home },
   { id: 'intake', key: 'navSubmit', icon: MessageSquarePlus },
   { id: 'public', key: 'navTrack', icon: Search },
   { id: 'history', key: 'navHistory', icon: Clock },
@@ -49,8 +54,32 @@ const OFFICER_TABS = [
   { id: 'observability', key: 'navAudit', icon: Activity },
 ];
 
-const ALL_VALID_TABS = new Set([...MAIN_TABS, ...OFFICER_TABS, { id: 'auth' }].map((t) => t.id));
+const LEGAL_TAB_IDS = new Set(['privacy', 'terms', 'cookies', 'support']);
+const ALL_VALID_TABS = new Set([
+  ...MAIN_TABS.map((t) => t.id),
+  ...OFFICER_TABS.map((t) => t.id),
+  'auth',
+  ...LEGAL_TAB_IDS,
+]);
 const OFFICER_TAB_IDS = new Set(OFFICER_TABS.map((t) => t.id));
+
+const PAGE_TITLES = {
+  home: 'JanSetu — Submit and Track Civic Grievances',
+  intake: 'Submit a Grievance — JanSetu',
+  public: 'Track a Grievance — JanSetu',
+  history: 'My Grievances — JanSetu',
+  settings: 'Settings — JanSetu',
+  auth: 'Sign In — JanSetu',
+  officer: 'Officer Dashboard — JanSetu',
+  sla: 'SLA Monitor — JanSetu',
+  rag: 'Similar Grievances — JanSetu',
+  observability: 'Audit Trail — JanSetu',
+  privacy: 'Privacy Policy — JanSetu',
+  terms: 'Terms & Conditions — JanSetu',
+  cookies: 'Cookies & Storage — JanSetu',
+  support: 'Support & Help — JanSetu',
+  not_found: 'Page Not Found (404) — JanSetu',
+};
 
 const THEME_KEY = 'jansetu_theme';
 const PREFS_KEY = 'jansetu_prefs';
@@ -62,13 +91,22 @@ const DEFAULT_PREFS = {
   defaultTriageFilter: 'all',
 };
 
+function resolveRouteState() {
+  const path = window.location.pathname || '/';
+  if (path !== '/' && path !== '/index.html') {
+    return { tab: 'not_found', invalidRoute: path };
+  }
+  const hash = window.location.hash.replace(/^#/, '');
+  if (!hash) return { tab: 'home', invalidRoute: '' };
+  if (hash === 'citizen_login') return { tab: 'auth', invalidRoute: '' };
+  if (ALL_VALID_TABS.has(hash)) return { tab: hash, invalidRoute: '' };
+  return { tab: 'not_found', invalidRoute: `#${hash}` };
+}
+
 export default function App() {
-  const getInitialTab = () => {
-    const hash = window.location.hash.replace(/^#/, '');
-    if (hash === 'citizen_login') return 'auth';
-    return ALL_VALID_TABS.has(hash) ? hash : 'intake';
-  };
-  const [activeTab, setActiveTab] = useState(getInitialTab);
+  const initialRoute = resolveRouteState();
+  const [activeTab, setActiveTab] = useState(initialRoute.tab);
+  const [invalidRoute, setInvalidRoute] = useState(initialRoute.invalidRoute);
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
   const [selectedTrackId, setSelectedTrackId] = useState('');
   const [theme, setTheme] = useState(() => {
@@ -90,6 +128,7 @@ export default function App() {
   const [translateNotice, setTranslateNotice] = useState('');
   const [translating, setTranslating] = useState(false);
   const [categories, setCategories] = useState([]);
+  const [categoriesLoading, setCategoriesLoading] = useState(true);
   const [talukas, setTalukas] = useState({});
   const [departments, setDepartments] = useState([]);
   const [overview, setOverview] = useState(null);
@@ -98,6 +137,21 @@ export default function App() {
   const [authUser, setAuthUser] = useState(() => api.getStoredUser());
 
   const t = getTranslator();
+
+  const navigateTo = (tabId) => {
+    setInvalidRoute('');
+    setActiveTab(tabId);
+    if (window.location.pathname !== '/' && window.location.pathname !== '/index.html') {
+      window.history.replaceState(null, '', `/#${tabId}`);
+    } else if (window.location.hash !== `#${tabId}`) {
+      window.history.replaceState(null, '', `#${tabId}`);
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  useEffect(() => {
+    document.title = PAGE_TITLES[activeTab] || 'JanSetu — Civic Grievance Portal';
+  }, [activeTab]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-font', prefs.fontSize === 'large' ? 'large' : 'standard');
@@ -138,6 +192,7 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    setCategoriesLoading(true);
     Promise.all([api.getCategories(), api.getDepartments()])
       .then(([catRes, deptRes]) => {
         if (!active) return;
@@ -150,6 +205,9 @@ export default function App() {
         if (active) {
           setApiError('Service temporarily unavailable. Please ensure the portal backend is running.');
         }
+      })
+      .finally(() => {
+        if (active) setCategoriesLoading(false);
       });
     return () => {
       active = false;
@@ -174,19 +232,16 @@ export default function App() {
   }, [isOfficerRole, activeTab, refreshSignal]);
 
   useEffect(() => {
-    if (window.location.hash !== `#${activeTab}`) {
+    if (activeTab !== 'not_found' && window.location.hash !== `#${activeTab}`) {
       window.history.replaceState(null, '', `#${activeTab}`);
     }
   }, [activeTab]);
 
   useEffect(() => {
     const onHashChange = () => {
-      const h = window.location.hash.replace(/^#/, '');
-      if (h === 'citizen_login') {
-        setActiveTab('auth');
-      } else if (ALL_VALID_TABS.has(h)) {
-        setActiveTab(h);
-      }
+      const next = resolveRouteState();
+      setActiveTab(next.tab);
+      setInvalidRoute(next.invalidRoute);
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -205,13 +260,13 @@ export default function App() {
 
   const handleCitizenSignedIn = (user) => {
     setAuthUser(user);
-    setActiveTab('intake');
+    navigateTo('intake');
     triggerRefresh();
   };
 
   const handleOfficerSignedIn = (user) => {
     setAuthUser(user);
-    setActiveTab('officer');
+    navigateTo('officer');
     triggerRefresh();
   };
 
@@ -219,14 +274,14 @@ export default function App() {
     await api.logout();
     setAuthUser(null);
     if (OFFICER_TAB_IDS.has(activeTab)) {
-      setActiveTab('intake');
+      navigateTo('home');
     }
     triggerRefresh();
   };
 
   const handleOpenTrack = (gid) => {
     setSelectedTrackId(gid);
-    setActiveTab('public');
+    navigateTo('public');
   };
 
   const isOfficer = Boolean(authUser?.is_officer);
@@ -238,17 +293,23 @@ export default function App() {
 
   return (
     <div className="portal-layout">
-      {/* Slim Collapsible Left Rail */}
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
+      {/* Left Rail */}
       <aside className={`side-rail ${sidebarExpanded ? 'expanded' : ''}`} aria-label="Portal Navigation">
         <div className="rail-top">
           <div className="rail-header-row">
-            <div
+            <button
+              type="button"
               className="brand-mark"
-              onClick={() => setActiveTab('intake')}
-              title={t('brandTitle')}
+              onClick={() => navigateTo('home')}
+              title="Return to JanSetu Home"
+              aria-label="Return to JanSetu Home"
             >
-              <img src="/jansetu-logo.png" alt="JanSetu Logo" />
-            </div>
+              <img src="/jansetu-logo.png" alt="JanSetu Logo" width="36" height="36" />
+            </button>
             <button
               type="button"
               className="rail-toggle-btn"
@@ -260,7 +321,7 @@ export default function App() {
             </button>
           </div>
 
-          <nav className="rail-nav">
+          <nav className="rail-nav" aria-label="Primary sections">
             {MAIN_TABS.map((item) => {
               const Icon = item.icon;
               const label = t(item.key);
@@ -269,10 +330,11 @@ export default function App() {
                   key={item.id}
                   type="button"
                   className={`rail-item ${activeTab === item.id ? 'active' : ''}`}
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => navigateTo(item.id)}
                   title={label}
+                  aria-current={activeTab === item.id ? 'page' : undefined}
                 >
-                  <Icon size={18} style={{ flexShrink: 0 }} />
+                  <Icon size={18} style={{ flexShrink: 0 }} aria-hidden="true" />
                   {sidebarExpanded && <span>{label}</span>}
                 </button>
               );
@@ -284,10 +346,11 @@ export default function App() {
                 <button
                   type="button"
                   className={`rail-item ${activeTab === 'auth' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('auth')}
+                  onClick={() => navigateTo('auth')}
                   title={t('navSignIn')}
+                  aria-current={activeTab === 'auth' ? 'page' : undefined}
                 >
-                  <LogIn size={18} style={{ flexShrink: 0 }} />
+                  <LogIn size={18} style={{ flexShrink: 0 }} aria-hidden="true" />
                   {sidebarExpanded && <span>{t('navSignIn')}</span>}
                 </button>
               </>
@@ -305,10 +368,11 @@ export default function App() {
                       key={item.id}
                       type="button"
                       className={`rail-item ${activeTab === item.id ? 'active' : ''}`}
-                      onClick={() => setActiveTab(item.id)}
+                      onClick={() => navigateTo(item.id)}
                       title={label}
+                      aria-current={activeTab === item.id ? 'page' : undefined}
                     >
-                      <Icon size={18} style={{ flexShrink: 0 }} />
+                      <Icon size={18} style={{ flexShrink: 0 }} aria-hidden="true" />
                       {sidebarExpanded && <span>{label}</span>}
                     </button>
                   );
@@ -324,18 +388,22 @@ export default function App() {
             className="rail-item"
             onClick={toggleTheme}
             title={theme === 'dark' ? t('themeLight') : t('themeDark')}
+            aria-label={theme === 'dark' ? t('themeLight') : t('themeDark')}
           >
-            {theme === 'dark' ? <Sun size={18} style={{ flexShrink: 0 }} /> : <Moon size={18} style={{ flexShrink: 0 }} />}
+            {theme === 'dark' ? (
+              <Sun size={18} style={{ flexShrink: 0 }} aria-hidden="true" />
+            ) : (
+              <Moon size={18} style={{ flexShrink: 0 }} aria-hidden="true" />
+            )}
             {sidebarExpanded && <span>{theme === 'dark' ? t('themeLight') : t('themeDark')}</span>}
           </button>
 
-          {/* Show profile ONLY after user logs in */}
           {isSignedIn && (
             <>
               <button
                 type="button"
                 className="rail-item"
-                onClick={() => setActiveTab(isOfficer ? 'officer' : 'history')}
+                onClick={() => navigateTo(isOfficer ? 'officer' : 'history')}
                 title={`Signed in as ${displayName}`}
               >
                 <span className="avatar-circle">{actorInitial}</span>
@@ -347,7 +415,7 @@ export default function App() {
                 onClick={handleLogout}
                 title={t('navSignOut')}
               >
-                <LogOut size={18} style={{ flexShrink: 0 }} />
+                <LogOut size={18} style={{ flexShrink: 0 }} aria-hidden="true" />
                 {sidebarExpanded && <span>{t('navSignOut')}</span>}
               </button>
             </>
@@ -359,16 +427,30 @@ export default function App() {
       <div className="portal-stage">
         <div className="civic-accent-bar" aria-hidden="true" />
         <header className="topbar">
-          <div className="brand-text-group" onClick={() => setActiveTab('intake')}>
-            <div className="brand-title-row">
-              <div className="brand-title">{t('brandTitle')}</div>
-              <span className="civic-jurisdiction-pill">
-                <Shield size={11} />
-                {inOfficerWorkspace ? 'District Operations' : 'Nanded District Portal'}
-              </span>
+          <button
+            type="button"
+            className="brand-link-btn"
+            onClick={() => navigateTo('home')}
+            aria-label="JanSetu Home"
+          >
+            <img
+              className="brand-mobile-logo"
+              src="/jansetu-logo.png"
+              alt="JanSetu Logo"
+              width="34"
+              height="34"
+            />
+            <div className="brand-text-group">
+              <div className="brand-title-row">
+                <span className="brand-title">{t('brandTitle')}</span>
+                <span className="civic-jurisdiction-pill">
+                  <Shield size={11} aria-hidden="true" />
+                  <span>{inOfficerWorkspace ? 'Officer Workspace' : 'Civic Portal'}</span>
+                </span>
+              </div>
+              <div className="brand-sub">{t('brandSub')}</div>
             </div>
-            <div className="brand-sub">{t('brandSub')}</div>
-          </div>
+          </button>
 
           <div className="topbar-actions">
             <button
@@ -378,33 +460,42 @@ export default function App() {
               title={theme === 'dark' ? t('themeLight') : t('themeDark')}
               aria-label={theme === 'dark' ? t('themeLight') : t('themeDark')}
             >
-              {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-              {theme === 'dark' ? t('themeShortLight') : t('themeShortDark')}
+              {theme === 'dark' ? <Sun size={14} aria-hidden="true" /> : <Moon size={14} aria-hidden="true" />}
+              <span>{theme === 'dark' ? t('themeShortLight') : t('themeShortDark')}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`pill-btn ${activeTab === 'intake' ? 'active' : ''}`}
+              onClick={() => navigateTo('intake')}
+            >
+              <MessageSquarePlus size={14} aria-hidden="true" />
+              <span>{t('navSubmit')}</span>
             </button>
 
             <button
               type="button"
               className={`pill-btn ${activeTab === 'public' ? 'active' : ''}`}
-              onClick={() => setActiveTab('public')}
+              onClick={() => navigateTo('public')}
             >
-              <Search size={14} />
-              {t('navTrack')}
+              <Search size={14} aria-hidden="true" />
+              <span>{t('navTrack')}</span>
             </button>
 
             {isCitizen ? (
               <>
                 <button
                   type="button"
-                  className="pill-btn active"
-                  onClick={() => setActiveTab('history')}
+                  className={`pill-btn ${activeTab === 'history' ? 'active' : ''}`}
+                  onClick={() => navigateTo('history')}
                   title={authUser.email}
                 >
-                  <UserCheck size={14} />
-                  {authUser.name}
+                  <UserCheck size={14} aria-hidden="true" />
+                  <span>{authUser.name}</span>
                 </button>
                 <button type="button" className="pill-btn" onClick={handleLogout}>
-                  <LogOut size={14} />
-                  {t('navSignOut')}
+                  <LogOut size={14} aria-hidden="true" />
+                  <span>{t('navSignOut')}</span>
                 </button>
               </>
             ) : isOfficer ? (
@@ -412,32 +503,32 @@ export default function App() {
                 <button
                   type="button"
                   className={`pill-btn ${inOfficerWorkspace ? 'active' : ''}`}
-                  onClick={() => setActiveTab('officer')}
+                  onClick={() => navigateTo('officer')}
                 >
-                  <Shield size={14} />
-                  {t('navOfficerWorkspace')}
+                  <Shield size={14} aria-hidden="true" />
+                  <span>{t('navOfficerWorkspace')}</span>
                 </button>
                 <button type="button" className="pill-btn" onClick={handleLogout}>
-                  <LogOut size={14} />
-                  {t('navSignOut')}
+                  <LogOut size={14} aria-hidden="true" />
+                  <span>{t('navSignOut')}</span>
                 </button>
               </>
             ) : (
               <button
                 type="button"
                 className={`pill-btn ${activeTab === 'auth' ? 'active' : ''}`}
-                onClick={() => setActiveTab('auth')}
+                onClick={() => navigateTo('auth')}
               >
-                <LogIn size={14} />
-                {t('navSignIn')}
+                <LogIn size={14} aria-hidden="true" />
+                <span>{t('navSignIn')}</span>
               </button>
             )}
           </div>
         </header>
 
-        <main className="main-content">
+        <main id="main-content" className="main-content" tabIndex={-1}>
           {apiError && (
-            <div className="alert-box alert-dup" style={{ marginBottom: 16 }}>
+            <div className="alert-box alert-dup" role="alert" style={{ marginBottom: 16 }}>
               {apiError}
             </div>
           )}
@@ -454,10 +545,10 @@ export default function App() {
                       role="tab"
                       aria-selected={activeTab === item.id}
                       className={`nav-tab ${activeTab === item.id ? 'active' : ''}`}
-                      onClick={() => setActiveTab(item.id)}
+                      onClick={() => navigateTo(item.id)}
                     >
-                      <Icon size={15} />
-                      {t(item.key)}
+                      <Icon size={15} aria-hidden="true" />
+                      <span>{t(item.key)}</span>
                     </button>
                   );
                 })}
@@ -466,7 +557,9 @@ export default function App() {
                 <span>
                   Signed in as <strong style={{ color: 'var(--text)' }}>{authUser.actor}</strong>
                 </span>
-                <span className="badge badge-cyan">{authUser.role === 'ADMIN' ? 'Administrator' : 'Department Officer'}</span>
+                <span className="badge badge-cyan">
+                  {authUser.role === 'ADMIN' ? 'Supervisor / Admin' : 'Department Officer'}
+                </span>
               </div>
             </div>
           )}
@@ -478,13 +571,27 @@ export default function App() {
               </div>
             }
           >
-            {inOfficerWorkspace && !isOfficer ? (
+            {activeTab === 'not_found' ? (
+              <NotFoundPage invalidRoute={invalidRoute} onNavigate={navigateTo} />
+            ) : LEGAL_TAB_IDS.has(activeTab) ? (
+              <LegalPages page={activeTab} onNavigate={navigateTo} />
+            ) : inOfficerWorkspace && !isOfficer ? (
               <AuthPortal
                 onCitizenSuccess={handleCitizenSignedIn}
                 onOfficerSuccess={handleOfficerSignedIn}
               />
             ) : (
               <>
+                {activeTab === 'home' && (
+                  <LandingPage
+                    authUser={authUser}
+                    categories={categories}
+                    categoriesLoading={categoriesLoading}
+                    categoriesError={apiError}
+                    onNavigate={navigateTo}
+                  />
+                )}
+
                 {activeTab === 'intake' && (
                   <CitizenIntake
                     authUser={authUser}
@@ -508,7 +615,7 @@ export default function App() {
                     authUser={authUser}
                     refreshSignal={refreshSignal}
                     onOpenTrack={handleOpenTrack}
-                    onOpenAuth={() => setActiveTab('auth')}
+                    onOpenAuth={() => navigateTo('auth')}
                   />
                 )}
 
@@ -527,7 +634,7 @@ export default function App() {
                     authUser={authUser}
                     onUpdateAuthUser={setAuthUser}
                     onMutated={triggerRefresh}
-                    onOpenAuth={() => setActiveTab('auth')}
+                    onOpenAuth={() => navigateTo('auth')}
                     onLogout={handleLogout}
                   />
                 )}
@@ -576,51 +683,98 @@ export default function App() {
             )}
           </Suspense>
         </main>
+
+        <footer className="portal-footer">
+          <div className="portal-footer-inner">
+            <div>
+              <strong>JanSetu</strong> — Civic Grievance Redressal Portal (MVP Evaluation Build)
+            </div>
+            <nav className="footer-links" aria-label="Footer navigation">
+              <button type="button" className="footer-link-btn" onClick={() => navigateTo('intake')}>
+                Submit Grievance
+              </button>
+              <button type="button" className="footer-link-btn" onClick={() => navigateTo('public')}>
+                Track Grievance
+              </button>
+              <button type="button" className="footer-link-btn" onClick={() => navigateTo('privacy')}>
+                Privacy Policy
+              </button>
+              <button type="button" className="footer-link-btn" onClick={() => navigateTo('terms')}>
+                Terms &amp; Conditions
+              </button>
+              <button type="button" className="footer-link-btn" onClick={() => navigateTo('cookies')}>
+                Cookies
+              </button>
+              <button type="button" className="footer-link-btn" onClick={() => navigateTo('support')}>
+                Support
+              </button>
+            </nav>
+          </div>
+        </footer>
       </div>
 
       {/* Mobile Bottom Navigation */}
       <nav className="mobile-bottom-nav" aria-label="Mobile Navigation">
-        {MAIN_TABS.map((item) => {
-          const Icon = item.icon;
-          const shortLabel =
-            item.id === 'intake'
-              ? 'Submit'
-              : item.id === 'public'
-              ? 'Track'
-              : item.id === 'history'
-              ? 'History'
-              : 'Settings';
-          return (
-            <button
-              key={`mob-${item.id}`}
-              type="button"
-              className={`mobile-nav-item ${activeTab === item.id ? 'active' : ''}`}
-              onClick={() => setActiveTab(item.id)}
-            >
-              <Icon size={18} />
-              <span>{shortLabel}</span>
-            </button>
-          );
-        })}
+        <button
+          type="button"
+          className={`mobile-nav-item ${activeTab === 'home' ? 'active' : ''}`}
+          onClick={() => navigateTo('home')}
+        >
+          <Home size={18} aria-hidden="true" />
+          <span>Home</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-item ${activeTab === 'intake' ? 'active' : ''}`}
+          onClick={() => navigateTo('intake')}
+        >
+          <MessageSquarePlus size={18} aria-hidden="true" />
+          <span>Submit</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-item ${activeTab === 'public' ? 'active' : ''}`}
+          onClick={() => navigateTo('public')}
+        >
+          <Search size={18} aria-hidden="true" />
+          <span>Track</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-item ${activeTab === 'history' ? 'active' : ''}`}
+          onClick={() => navigateTo('history')}
+        >
+          <Clock size={18} aria-hidden="true" />
+          <span>History</span>
+        </button>
         {isOfficer ? (
           <button
             type="button"
             className={`mobile-nav-item ${inOfficerWorkspace ? 'active' : ''}`}
-            onClick={() => setActiveTab('officer')}
+            onClick={() => navigateTo('officer')}
           >
-            <Shield size={18} />
+            <Shield size={18} aria-hidden="true" />
             <span>Officer</span>
           </button>
         ) : !isSignedIn ? (
           <button
             type="button"
             className={`mobile-nav-item ${activeTab === 'auth' ? 'active' : ''}`}
-            onClick={() => setActiveTab('auth')}
+            onClick={() => navigateTo('auth')}
           >
-            <LogIn size={18} />
+            <LogIn size={18} aria-hidden="true" />
             <span>Sign In</span>
           </button>
-        ) : null}
+        ) : (
+          <button
+            type="button"
+            className={`mobile-nav-item ${activeTab === 'settings' ? 'active' : ''}`}
+            onClick={() => navigateTo('settings')}
+          >
+            <Settings size={18} aria-hidden="true" />
+            <span>Settings</span>
+          </button>
+        )}
       </nav>
     </div>
   );

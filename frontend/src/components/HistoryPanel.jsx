@@ -72,13 +72,13 @@ export default function HistoryPanel({ authUser, refreshSignal, onOpenTrack, onO
       <div className="card">
         <div className="card-header">
           <div>
-            <h3 className="card-title">
-              <Clock size={18} color="var(--accent-blue)" />
-              {t('historyTitle')}
-            </h3>
-            <div className="card-subtitle">
+            <h1 className="page-h1" style={{ fontSize: '1.35rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Clock size={19} color="var(--accent-blue)" />
+              <span>{t('historyTitle')}</span>
+            </h1>
+            <p className="card-subtitle">
               {t('historySubtitle')}
-            </div>
+            </p>
           </div>
           {isCitizen && <span className="badge badge-cyan">{authUser.email}</span>}
         </div>

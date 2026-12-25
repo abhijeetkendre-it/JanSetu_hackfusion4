@@ -207,13 +207,13 @@ export default function SettingsPanel({
       <div className="card">
         <div className="card-header">
           <div>
-            <h3 className="card-title">
-              <SettingsIcon size={18} color="var(--accent-blue)" />
-              {t('settingsTitle')}
-            </h3>
-            <div className="card-subtitle">
+            <h1 className="page-h1" style={{ fontSize: '1.35rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <SettingsIcon size={19} color="var(--accent-blue)" />
+              <span>{t('settingsTitle')}</span>
+            </h1>
+            <p className="card-subtitle">
               {t('settingsSubtitle')}
-            </div>
+            </p>
           </div>
         </div>
 
@@ -246,7 +246,7 @@ export default function SettingsPanel({
           <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 12 }}>
             {t('languageDesc')}
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+          <div className="grid-3">
             {LANGUAGE_OPTIONS.map((opt) => (
               <button
                 key={opt.code}
@@ -338,7 +338,7 @@ export default function SettingsPanel({
           <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginBottom: 12 }}>
             Pre-fill your preferred voice input language and taluka when submitting grievances.
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div className="kv-grid" style={{ padding: 0, border: 'none', background: 'transparent' }}>
             <div>
               <label htmlFor="settings-voice-lang" style={{ display: 'block', fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
                 Default Voice Language
